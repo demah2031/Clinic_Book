@@ -17,9 +17,11 @@ import {
   formatTimeArabic,
   getSampleChildHistory,
   normalizeEgyptianPhone,
+  PAYMENT_METHOD_LABEL,
+  PAYMENT_STATUS_LABEL,
   PRIORITY_META,
 } from '../data/clinicData';
-import { Booking, NotificationPrefs, QueueEntry } from '../types/clinic';
+import { Booking, ClinicSettings, NotificationPrefs, QueueEntry } from '../types/clinic';
 import {
   buildPeriodicReminderBody,
   isNotificationsSupported,
@@ -31,6 +33,7 @@ import { FloatingCloudSvg } from './PlayfulShapes';
 interface PatientLookupSectionProps {
   allBookings: Booking[];
   queue: QueueEntry[];
+  settings: ClinicSettings;
   lookupPhone: string;
   notifPrefs: NotificationPrefs;
   onUpdateNotifPrefs: (next: NotificationPrefs) => void;
@@ -48,6 +51,7 @@ interface PatientLookupSectionProps {
 export function PatientLookupSection({
   allBookings,
   queue,
+  settings,
   lookupPhone,
   notifPrefs,
   onUpdateNotifPrefs,
@@ -222,8 +226,10 @@ export function PatientLookupSection({
               {matchedQueueEntries.length > 0 ? (
                 matchedQueueEntries.map((entry) => {
                   const pMeta = PRIORITY_META[entry.priority];
-                  const waMessage = buildWhatsappMessage(entry);
+                  const waMessage = buildWhatsappMessage(entry, settings.showPrices);
                   const waUrl = buildWhatsappUrl(entry.phone, waMessage);
+                  const method = entry.paymentMethod || 'clinic';
+                  const payStatus = entry.paymentStatus || 'unpaid_clinic';
                   const childHistory = getSampleChildHistory(entry.phone);
                   const isNotifOn =
                     notifPrefs.enabled &&
@@ -266,6 +272,14 @@ export function PatientLookupSection({
                             <p className="mt-1 text-sm text-[#4A6580]">
                               {entry.serviceTitle} · عمر الطفل: {entry.childAge} · ولي الأمر:{' '}
                               {entry.parentName}
+                            </p>
+                            <p className="mt-1 text-xs font-medium text-[#35516B] tabular-nums">
+                              طريقة الدفع: {PAYMENT_METHOD_LABEL[method]} (
+                              {PAYMENT_STATUS_LABEL[payStatus]})
+                              {settings.showPrices && typeof entry.feeEgp === 'number' && entry.feeEgp > 0
+                                ? ` · ${entry.feeEgp} جنيه`
+                                : ''}
+                              {entry.paymentRef ? ` · مرجع: ${entry.paymentRef}` : ''}
                             </p>
                           </div>
                         </div>

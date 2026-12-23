@@ -4,6 +4,7 @@ import { CLINIC_INFO } from '../data/clinicData';
 
 interface HeaderProps {
   onOpenBooking: () => void;
+  onOpenDashboard: () => void;
 }
 
 const NAV_LINKS = [
@@ -14,7 +15,7 @@ const NAV_LINKS = [
   { href: '#my-booking', label: 'حجزي' },
 ];
 
-export function Header({ onOpenBooking }: HeaderProps) {
+export function Header({ onOpenBooking, onOpenDashboard }: HeaderProps) {
   const [scrolled, setScrolled] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const headerRef = useRef<HTMLElement | null>(null);
@@ -67,7 +68,7 @@ export function Header({ onOpenBooking }: HeaderProps) {
         </a>
 
         {/* Zone 2: Clean single-line navigation links */}
-        <nav className="hidden md:flex items-center gap-7 lg:gap-9 text-[15px] font-medium text-[#35516B]">
+        <nav className="hidden md:flex items-center gap-6 lg:gap-8 text-[15px] font-medium text-[#35516B]">
           {NAV_LINKS.map((link) => (
             <a
               key={link.href}
@@ -77,6 +78,13 @@ export function Header({ onOpenBooking }: HeaderProps) {
               {link.label}
             </a>
           ))}
+          <button
+            type="button"
+            onClick={onOpenDashboard}
+            className="relative py-1 whitespace-nowrap shrink-0 text-[#0F2942] font-bold hover:text-[#0D9488] transition-colors cursor-pointer"
+          >
+            لوحة الطبيب
+          </button>
         </nav>
 
         {/* Zone 3: Single primary CTA + mobile menu toggle */}
@@ -125,6 +133,16 @@ export function Header({ onOpenBooking }: HeaderProps) {
                   {link.label}
                 </a>
               ))}
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileMenuOpen(false);
+                  onOpenDashboard();
+                }}
+                className="text-right rounded-xl px-4 py-3 text-base font-bold text-[#0D9488] bg-[#E6F7F5]/60 hover:bg-[#E6F7F5] transition-colors cursor-pointer"
+              >
+                لوحة الطبيب والاستقبال
+              </button>
             </nav>
           </div>
         </>

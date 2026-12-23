@@ -1,9 +1,12 @@
 import {
   Booking,
+  BookingStatus,
   ClinicAnnouncement,
   ClinicSettings,
   CommonIllnessItem,
   EmergencyGuideItem,
+  PaymentMethod,
+  PaymentStatus,
   PriorityLevel,
   QueueEntry,
   ServiceItem,
@@ -57,12 +60,56 @@ export const TIME_SLOTS = [
   '21:30',
 ];
 
+export const DEFAULT_SERVICE_FEES: Record<string, number> = {
+  'general-checkup': 350,
+  'newborn-care': 400,
+  vaccinations: 250,
+  'growth-tracking': 300,
+  nutrition: 320,
+  'urgent-consult': 420,
+};
+
+export const PAYMENT_METHOD_LABEL: Record<PaymentMethod, string> = {
+  clinic: 'الدفع في العيادة',
+  vodafone_cash: 'فودافون كاش',
+  instapay: 'إنستاباي (InstaPay)',
+};
+
+export const PAYMENT_STATUS_LABEL: Record<PaymentStatus, string> = {
+  unpaid_clinic: 'في العيادة',
+  pending_verification: 'قيد المراجعة',
+  paid: 'مدفوع ومؤكد',
+};
+
+export const BOOKING_STATUS_LABEL: Record<BookingStatus, string> = {
+  confirmed: 'مؤكد',
+  postponed: 'مؤجل',
+  in_room: 'داخل الكشف',
+  completed: 'تم الكشف',
+  cancelled: 'ملغي',
+};
+
 export const DEFAULT_SETTINGS: ClinicSettings = {
   bookingOpen: true,
   dailyCap: 25,
   // Demo reception PIN — change inside Google Apps Script or code before production use
   staffPin: '1234',
+  showPrices: true,
+  serviceFees: { ...DEFAULT_SERVICE_FEES },
+  paymentEnabled: true,
+  // Demo placeholders — replace with real clinic numbers from Doctor Dashboard
+  vodafoneCashNumber: '0100 555 2480',
+  instapayHandle: 'dr.radwan@instapay',
 };
+
+export function getServiceFee(serviceId: string, settings?: ClinicSettings): number {
+  const override = settings?.serviceFees?.[serviceId];
+  if (typeof override === 'number' && !Number.isNaN(override) && override >= 0) {
+    return override;
+  }
+  const srv = SERVICES.find((s) => s.id === serviceId);
+  return srv?.feeEgp ?? DEFAULT_SERVICE_FEES[serviceId] ?? 0;
+}
 
 export const WEEKLY_SCHEDULE: WeeklyScheduleItem[] = [
   { dayIndex: 6, dayName: 'السبت', hours: '4:00 م – 10:00 م', note: 'كشوفات ومتابعة' },
@@ -448,24 +495,40 @@ export function getRemainingTimeArabic(isoDate: string, hhmm: string): {
 
 export function exportBookingsToCsv(bookings: Booking[]): void {
   const headers = [
-    'رقم الحجز',
+    'كود العميل',
+    'ساعة التسجيل',
     'اسم الطفل',
     'عمر الطفل',
     'اسم ولي الأمر',
     'رقم الهاتف',
-    'الخدمة',
-    'التاريخ',
-    'موعد الكشف',
+    'نوع الخدمة',
+    'تاريخ الكشف',
+    'وقت الكشف',
     'الأولوية',
-    'الحالة',
+    'حالة الحجز',
+    'سعر الكشف (جنيه)',
+    'طريقة الدفع',
+    'حالة الدفع',
+    'رقم مرجع التحويل',
+    'عدد مرات التأجيل',
     'ملاحظات',
   ];
   const escape = (val: unknown) => {
     const s = String(val ?? '').replace(/"/g, '""');
     return `"${s}"`;
   };
+  const formatRegistered = (ts: number) => {
+    if (!ts) return '';
+    const d = new Date(ts);
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(
+      d.getDate()
+    ).padStart(2, '0')} ${String(d.getHours()).padStart(2, '0')}:${String(
+      d.getMinutes()
+    ).padStart(2, '0')}`;
+  };
   const rows = bookings.map((b) => [
     b.id,
+    formatRegistered(b.bookedAt),
     b.childName,
     b.childAge,
     b.parentName,
@@ -474,7 +537,12 @@ export function exportBookingsToCsv(bookings: Booking[]): void {
     b.date,
     formatTimeArabic(b.appointmentTime),
     PRIORITY_META[b.priority]?.label || b.priority,
-    b.status,
+    BOOKING_STATUS_LABEL[b.status] || b.status,
+    b.feeEgp ?? getServiceFee(b.serviceId),
+    PAYMENT_METHOD_LABEL[b.paymentMethod || 'clinic'],
+    PAYMENT_STATUS_LABEL[b.paymentStatus || 'unpaid_clinic'],
+    b.paymentRef || '',
+    b.postponeCount ?? 0,
     b.notes || '',
   ]);
   // Add UTF-8 BOM so Microsoft Excel displays Arabic cleanly without garbled text
@@ -511,6 +579,9 @@ export function createInitialBookings(): Booking[] {
       status: 'confirmed',
       notes: 'كحة خفيفة منذ يومين بدون ارتفاع حرارة',
       postponeCount: 0,
+      feeEgp: 350,
+      paymentMethod: 'clinic',
+      paymentStatus: 'unpaid_clinic',
     },
     {
       id: 'bk-102',
@@ -527,6 +598,10 @@ export function createInitialBookings(): Booking[] {
       status: 'in_room',
       notes: 'ارتفاع درجة الحرارة إلى 39 درجة منذ الصباح',
       postponeCount: 0,
+      feeEgp: 420,
+      paymentMethod: 'vodafone_cash',
+      paymentStatus: 'paid',
+      paymentRef: 'VF-8421',
     },
     {
       id: 'bk-103',
@@ -543,6 +618,10 @@ export function createInitialBookings(): Booking[] {
       status: 'confirmed',
       notes: 'متابعة دورية قبل دخول المدرسة',
       postponeCount: 0,
+      feeEgp: 300,
+      paymentMethod: 'instapay',
+      paymentStatus: 'pending_verification',
+      paymentRef: 'IP-5519',
     },
     {
       id: 'bk-104',
@@ -559,6 +638,9 @@ export function createInitialBookings(): Booking[] {
       status: 'confirmed',
       notes: 'فحص وزن الأسبوع الرابع ومتابعة الرضاعة',
       postponeCount: 0,
+      feeEgp: 400,
+      paymentMethod: 'clinic',
+      paymentStatus: 'unpaid_clinic',
     },
   ];
 }
@@ -665,7 +747,9 @@ export function computePriorityQueue(bookings: Booking[]): QueueEntry[] {
   }));
 }
 
-export function buildWhatsappMessage(entry: QueueEntry): string {
+export function buildWhatsappMessage(entry: QueueEntry, showPrice = true): string {
+  const method = entry.paymentMethod || 'clinic';
+  const payStatus = entry.paymentStatus || 'unpaid_clinic';
   const lines = [
     `مرحباً ${entry.parentName}،`,
     `تم تأكيد حجز الطفل (${entry.childName}) في عيادة ${CLINIC_INFO.doctorFullName} لطب الأطفال.`,
@@ -676,10 +760,22 @@ export function buildWhatsappMessage(entry: QueueEntry): string {
     `موعد الكشف المتوقع: ${formatTimeArabic(entry.appointmentTime)}`,
     `موعد رسالة التذكير الصوتية: ${formatTimeArabic(entry.reminderCallTime)}`,
     `الحضور المطلوب قبل الموعد بـ 5 دقائق: ${formatTimeArabic(entry.arriveByTime)}`,
+  ];
+  if (showPrice && typeof entry.feeEgp === 'number' && entry.feeEgp > 0) {
+    lines.push(`قيمة الكشف: ${entry.feeEgp} جنيه`);
+  }
+  lines.push(`طريقة الدفع: ${PAYMENT_METHOD_LABEL[method]} (${PAYMENT_STATUS_LABEL[payStatus]})`);
+  if (entry.paymentRef) {
+    lines.push(`رقم مرجع التحويل: ${entry.paymentRef}`);
+  }
+  if (method !== 'clinic' && payStatus === 'pending_verification') {
+    lines.push(`ملاحظة: يرجى إرسال صورة إيصال التحويل في هذه المحادثة لتأكيد الدفع فورًا.`);
+  }
+  lines.push(
     ``,
     `لتأجيل أو إلغاء الحجز في أي وقت، أدخل رقم هاتفك (${entry.phone}) على تطبيق العيادة.`,
-    `مع تمنياتنا بالصحة والسعادة لطفلكم.`,
-  ];
+    `مع تمنياتنا بالصحة والسعادة لطفلكم.`
+  );
   return lines.join('\n');
 }
 

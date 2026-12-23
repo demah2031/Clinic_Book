@@ -1,37 +1,115 @@
 /**
  * Google Apps Script Backend — عيادة د. رضوان السيد رضوان لطب الأطفال
  *
+ * متوافق مباشرة مع ورقة «تسجيل الكشف» العربية + ورقة «الإعدادات» (لإظهار/إخفاء الأسعار ووسائل الدفع).
+ *
  * الاستخدام:
- * 1) افتح Google Sheets جديد -> الامتدادات -> Apps Script
- * 2) الصق هذا الكود بالكامل واحفظه
- * 3) شغّل الدالة setupSheet() مرة واحدة لإنشاء الأعمدة تلقائيًا
- * 4) اضغط Deploy -> New deployment -> Web app
- *    - Execute as: Me
- *    - Who has access: Anyone
- * 5) انسخ رابط Web App وضعه في متغير البيئة VITE_GAS_WEB_APP_URL قبل البناء على GitHub Pages
+ * 1) افتح Google Sheets الخاص بك -> الإضافات -> Apps Script
+ * 2) الصق هذا الكود بالكامل واحفظه (Ctrl+S)
+ * 3) شغّل الدالة setupSheet() مرة واحدة لإنشاء/تحديث كل الأعمدة العربية وتنسيق الصف الأول تلقائيًا
+ * 4) اضغط نشر (Deploy) -> نشر جديد (New deployment) -> تطبيق ويب (Web app)
+ *    - التنفيذ باسم (Execute as): Me
+ *    - من لديه حق الوصول (Who has access): Anyone
+ * 5) انسخ رابط Web App وضعه في GitHub داخل:
+ *    Settings -> Secrets and variables -> Actions -> Variables -> VITE_GAS_WEB_APP_URL
  */
 
-const SHEET_NAME = 'Bookings';
+const SHEET_NAME = 'تسجيل الكشف';
+const SETTINGS_SHEET_NAME = 'الإعدادات';
+
 const HEADERS = [
-  'id',
-  'childName',
-  'childAge',
-  'parentName',
-  'phone',
-  'serviceId',
-  'serviceTitle',
-  'date',
-  'appointmentTime',
-  'priority',
-  'bookedAt',
-  'status',
-  'notes',
-  'postponeCount',
-  'reminderSent',
+  'كود العميل',        // 0  (A)
+  'ساعة التسجيل',      // 1  (B)
+  'الترتيب',           // 2  (C)
+  'اسم الطفل',         // 3  (D)
+  'عمر الطفل',         // 4  (E)
+  'اسم ولي الأمر',     // 5  (F)
+  'رقم الهاتف',        // 6  (G)
+  'كود الخدمة',        // 7  (H)
+  'نوع الخدمة',        // 8  (I)
+  'تاريخ الكشف',       // 9  (J)
+  'وقت الكشف',         // 10 (K)
+  'الأولوية',          // 11 (L)
+  'حالة الحجز',        // 12 (M)
+  'سعر الكشف',         // 13 (N)
+  'طريقة الدفع',       // 14 (O)
+  'حالة الدفع',        // 15 (P)
+  'رقم مرجع التحويل',  // 16 (Q)
+  'ملاحظات',           // 17 (R)
+  'عدد مرات التأجيل',  // 18 (S)
+  'تم إرسال التذكير',  // 19 (T)
 ];
 
 const ALLOWED_PRIORITIES = { urgent: 0, standard: 1, followup: 2 };
+const PRIORITY_TO_AR = {
+  urgent: 'عاجل',
+  standard: 'أولوية الحجز',
+  followup: 'متابعة',
+};
+const AR_TO_PRIORITY = {
+  'عاجل': 'urgent',
+  'أولوية عاجلة': 'urgent',
+  'urgent': 'urgent',
+  'أولوية الحجز': 'standard',
+  'عادي': 'standard',
+  'standard': 'standard',
+  'متابعة': 'followup',
+  'استشارة ومتابعة': 'followup',
+  'followup': 'followup',
+};
+
 const ALLOWED_STATUSES = ['confirmed', 'postponed', 'in_room', 'completed', 'cancelled'];
+const STATUS_TO_AR = {
+  confirmed: 'مؤكد',
+  postponed: 'مؤجل',
+  in_room: 'داخل الكشف',
+  completed: 'تم الكشف',
+  cancelled: 'ملغي',
+};
+const AR_TO_STATUS = {
+  'مؤكد': 'confirmed',
+  'confirmed': 'confirmed',
+  'مؤجل': 'postponed',
+  'postponed': 'postponed',
+  'داخل الكشف': 'in_room',
+  'in_room': 'in_room',
+  'تم الكشف': 'completed',
+  'completed': 'completed',
+  'ملغي': 'cancelled',
+  'cancelled': 'cancelled',
+};
+
+const ALLOWED_PAYMENT_METHODS = ['clinic', 'vodafone_cash', 'instapay'];
+const PAY_METHOD_TO_AR = {
+  clinic: 'الدفع في العيادة',
+  vodafone_cash: 'فودافون كاش',
+  instapay: 'إنستاباي',
+};
+const AR_TO_PAY_METHOD = {
+  'الدفع في العيادة': 'clinic',
+  'clinic': 'clinic',
+  'فودافون كاش': 'vodafone_cash',
+  'vodafone_cash': 'vodafone_cash',
+  'إنستاباي': 'instapay',
+  'انستاباي': 'instapay',
+  'instapay': 'instapay',
+};
+
+const ALLOWED_PAYMENT_STATUSES = ['unpaid_clinic', 'pending_verification', 'paid'];
+const PAY_STATUS_TO_AR = {
+  unpaid_clinic: 'في العيادة',
+  pending_verification: 'قيد المراجعة',
+  paid: 'مدفوع ومؤكد',
+};
+const AR_TO_PAY_STATUS = {
+  'في العيادة': 'unpaid_clinic',
+  'unpaid_clinic': 'unpaid_clinic',
+  'قيد المراجعة': 'pending_verification',
+  'pending_verification': 'pending_verification',
+  'مدفوع ومؤكد': 'paid',
+  'مدفوع': 'paid',
+  'paid': 'paid',
+};
 
 function setupSheet() {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
@@ -39,10 +117,25 @@ function setupSheet() {
   if (!sheet) {
     sheet = ss.insertSheet(SHEET_NAME);
   }
-  if (sheet.getLastRow() === 0) {
-    sheet.appendRow(HEADERS);
-    sheet.getRange(1, 1, 1, HEADERS.length).setFontWeight('bold');
-    sheet.setFrozenRows(1);
+  sheet.setRightToLeft(true);
+  // Write/refresh headers row cleanly (preserves rows 2+ if already present)
+  sheet.getRange(1, 1, 1, HEADERS.length).setValues([HEADERS]);
+  sheet
+    .getRange(1, 1, 1, HEADERS.length)
+    .setFontWeight('bold')
+    .setBackground('#0D9488')
+    .setFontColor('#FFFFFF')
+    .setHorizontalAlignment('center');
+  sheet.setFrozenRows(1);
+
+  // Also initialize Settings tab for clinic pricing & payment options
+  let settingsSheet = ss.getSheetByName(SETTINGS_SHEET_NAME);
+  if (!settingsSheet) {
+    settingsSheet = ss.insertSheet(SETTINGS_SHEET_NAME);
+    settingsSheet.setRightToLeft(true);
+    settingsSheet.appendRow(['key', 'value']);
+    settingsSheet.getRange(1, 1, 1, 2).setFontWeight('bold').setBackground('#0F2942').setFontColor('#FFFFFF');
+    settingsSheet.setFrozenRows(1);
   }
   return sheet;
 }
@@ -51,6 +144,49 @@ function getSheet() {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   const sheet = ss.getSheetByName(SHEET_NAME);
   return sheet || setupSheet();
+}
+
+function getSettingsSheet() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  let sheet = ss.getSheetByName(SETTINGS_SHEET_NAME);
+  if (!sheet) {
+    setupSheet();
+    sheet = ss.getSheetByName(SETTINGS_SHEET_NAME);
+  }
+  return sheet;
+}
+
+function readSettingsFromSheet() {
+  const sheet = getSettingsSheet();
+  const lastRow = sheet.getLastRow();
+  if (lastRow <= 1) return null;
+  const rows = sheet.getRange(2, 1, lastRow - 1, 2).getValues();
+  for (var i = 0; i < rows.length; i++) {
+    if (String(rows[i][0]) === 'clinicSettings') {
+      try {
+        return JSON.parse(String(rows[i][1]));
+      } catch (e) {
+        return null;
+      }
+    }
+  }
+  return null;
+}
+
+function writeSettingsToSheet(settingsObj) {
+  const sheet = getSettingsSheet();
+  const jsonStr = JSON.stringify(settingsObj);
+  const lastRow = sheet.getLastRow();
+  if (lastRow > 1) {
+    const keys = sheet.getRange(2, 1, lastRow - 1, 1).getValues();
+    for (var i = 0; i < keys.length; i++) {
+      if (String(keys[i][0]) === 'clinicSettings') {
+        sheet.getRange(i + 2, 2).setValue(jsonStr);
+        return;
+      }
+    }
+  }
+  sheet.appendRow(['clinicSettings', jsonStr]);
 }
 
 function sanitizeCell(value) {
@@ -85,35 +221,6 @@ function shiftTime(hhmm, deltaMinutes) {
   return String(h).padStart(2, '0') + ':' + String(m).padStart(2, '0');
 }
 
-function readAllRows() {
-  const sheet = getSheet();
-  const lastRow = sheet.getLastRow();
-  if (lastRow <= 1) return [];
-
-  const values = sheet.getRange(2, 1, lastRow - 1, HEADERS.length).getValues();
-  return values.map(function (row, idx) {
-    const cleanPhone = normalizePhone(String(row[4] || '').replace(/^'/, ''));
-    return {
-      rowIndex: idx + 2,
-      id: String(row[0] || ''),
-      childName: String(row[1] || '').replace(/^'/, ''),
-      childAge: String(row[2] || '').replace(/^'/, ''),
-      parentName: String(row[3] || '').replace(/^'/, ''),
-      phone: cleanPhone,
-      serviceId: String(row[5] || ''),
-      serviceTitle: String(row[6] || '').replace(/^'/, ''),
-      date: formatDateCell(row[7]),
-      appointmentTime: String(row[8] || '').slice(0, 5),
-      priority: ALLOWED_PRIORITIES.hasOwnProperty(row[9]) ? row[9] : 'standard',
-      bookedAt: Number(row[10]) || 0,
-      status: ALLOWED_STATUSES.indexOf(row[11]) >= 0 ? row[11] : 'confirmed',
-      notes: String(row[12] || '').replace(/^'/, ''),
-      postponeCount: Number(row[13]) || 0,
-      reminderSent: String(row[14] || ''),
-    };
-  });
-}
-
 function formatDateCell(val) {
   if (val instanceof Date) {
     const y = val.getFullYear();
@@ -122,6 +229,67 @@ function formatDateCell(val) {
     return y + '-' + m + '-' + d;
   }
   return String(val || '').slice(0, 10);
+}
+
+function formatDateTimeArabic(ms) {
+  const d = new Date(ms);
+  const tz = Session.getScriptTimeZone() || 'Africa/Cairo';
+  return Utilities.formatDate(d, tz, 'yyyy-MM-dd HH:mm');
+}
+
+function parseBookedAt(val) {
+  if (val instanceof Date) return val.getTime();
+  const num = Number(val);
+  if (!isNaN(num) && num > 100000000000) return num;
+  const parsed = Date.parse(String(val || '').replace(' ', 'T'));
+  if (!isNaN(parsed)) return parsed;
+  return 0;
+}
+
+function formatTimeCell(val) {
+  if (val instanceof Date) {
+    const tz = Session.getScriptTimeZone() || 'Africa/Cairo';
+    return Utilities.formatDate(val, tz, 'HH:mm');
+  }
+  return String(val || '').slice(0, 5);
+}
+
+function readAllRows() {
+  const sheet = getSheet();
+  const lastRow = sheet.getLastRow();
+  if (lastRow <= 1) return [];
+
+  const values = sheet.getRange(2, 1, lastRow - 1, HEADERS.length).getValues();
+  return values.map(function (row, idx) {
+    const cleanPhone = normalizePhone(String(row[6] || '').replace(/^'/, ''));
+    const rawPriority = String(row[11] || '').trim();
+    const rawStatus = String(row[12] || '').trim();
+    const rawPayMethod = String(row[14] || '').trim();
+    const rawPayStatus = String(row[15] || '').trim();
+    return {
+      rowIndex: idx + 2,
+      id: String(row[0] || ''),
+      bookedAt: parseBookedAt(row[1]),
+      queueNumberSaved: Number(row[2]) || 0,
+      childName: String(row[3] || '').replace(/^'/, ''),
+      childAge: String(row[4] || '').replace(/^'/, ''),
+      parentName: String(row[5] || '').replace(/^'/, ''),
+      phone: cleanPhone,
+      serviceId: String(row[7] || ''),
+      serviceTitle: String(row[8] || '').replace(/^'/, ''),
+      date: formatDateCell(row[9]),
+      appointmentTime: formatTimeCell(row[10]),
+      priority: AR_TO_PRIORITY[rawPriority] || 'standard',
+      status: AR_TO_STATUS[rawStatus] || 'confirmed',
+      feeEgp: Number(row[13]) || 0,
+      paymentMethod: AR_TO_PAY_METHOD[rawPayMethod] || 'clinic',
+      paymentStatus: AR_TO_PAY_STATUS[rawPayStatus] || 'unpaid_clinic',
+      paymentRef: String(row[16] || '').replace(/^'/, ''),
+      notes: String(row[17] || '').replace(/^'/, ''),
+      postponeCount: Number(row[18]) || 0,
+      reminderSent: String(row[19] || ''),
+    };
+  });
 }
 
 function computePriorityQueue(rows) {
@@ -143,14 +311,27 @@ function computePriorityQueue(rows) {
     });
 
   return active.map(function (b, idx) {
-    const clean = Object.assign({}, b);
-    delete clean.rowIndex;
-    delete clean.reminderSent;
+    const clean = stripInternal(b);
     clean.queueNumber = idx + 1;
     clean.reminderCallTime = shiftTime(b.appointmentTime, -60);
     clean.arriveByTime = shiftTime(b.appointmentTime, -5);
     return clean;
   });
+}
+
+function refreshQueueOrderColumn(sheet) {
+  const rows = readAllRows();
+  if (rows.length === 0) return [];
+  const queue = computePriorityQueue(rows);
+  const rankById = {};
+  queue.forEach(function (q) {
+    rankById[q.id] = q.queueNumber;
+  });
+  const colValues = rows.map(function (r) {
+    return [rankById[r.id] || '—'];
+  });
+  sheet.getRange(2, 3, colValues.length, 1).setValues(colValues);
+  return queue;
 }
 
 function stripInternal(row) {
@@ -169,6 +350,10 @@ function stripInternal(row) {
     status: row.status,
     notes: row.notes,
     postponeCount: row.postponeCount,
+    feeEgp: row.feeEgp,
+    paymentMethod: row.paymentMethod,
+    paymentStatus: row.paymentStatus,
+    paymentRef: row.paymentRef,
   };
 }
 
@@ -204,6 +389,7 @@ function doGet(e) {
         ok: true,
         bookings: rows.map(stripInternal),
         queue: computePriorityQueue(rows),
+        settings: readSettingsFromSheet(),
       });
     }
 
@@ -222,6 +408,21 @@ function doPost(e) {
     const action = body.action || 'create';
     const sheet = getSheet();
 
+    if (action === 'save_settings') {
+      const s = body.settings || {};
+      const safeSettings = {
+        bookingOpen: Boolean(s.bookingOpen),
+        dailyCap: Math.max(5, Math.min(80, Number(s.dailyCap) || 25)),
+        showPrices: Boolean(s.showPrices),
+        serviceFees: s.serviceFees || {},
+        paymentEnabled: Boolean(s.paymentEnabled),
+        vodafoneCashNumber: sanitizeCell(s.vodafoneCashNumber || ''),
+        instapayHandle: sanitizeCell(s.instapayHandle || ''),
+      };
+      writeSettingsToSheet(safeSettings);
+      return jsonResponse({ ok: true, settings: safeSettings });
+    }
+
     if (action === 'create') {
       const phone = normalizePhone(body.phone);
       const childName = sanitizeCell(body.childName);
@@ -233,6 +434,13 @@ function doPost(e) {
       const priority = ALLOWED_PRIORITIES.hasOwnProperty(body.priority)
         ? body.priority
         : 'standard';
+      const paymentMethod =
+        ALLOWED_PAYMENT_METHODS.indexOf(body.paymentMethod) >= 0 ? body.paymentMethod : 'clinic';
+      const paymentStatus =
+        paymentMethod === 'clinic' ? 'unpaid_clinic' : 'pending_verification';
+      const feeEgp = Math.max(0, Number(body.feeEgp) || 0);
+      const paymentRef = sanitizeCell(body.paymentRef || '');
+
       const id = 'bk-' + Date.now() + '-' + Math.floor(Math.random() * 900 + 100);
       const bookedAt = Date.now();
       const dateStr = sanitizeCell(body.date || formatDateCell(new Date()));
@@ -288,6 +496,8 @@ function doPost(e) {
 
       sheet.appendRow([
         id,
+        formatDateTimeArabic(bookedAt),
+        '—', // updated immediately by refreshQueueOrderColumn
         childName,
         sanitizeCell(body.childAge || 'غير محدد'),
         parentName,
@@ -296,16 +506,19 @@ function doPost(e) {
         sanitizeCell(body.serviceTitle || 'كشف عام ومتابعة أطفال'),
         dateStr,
         timeStr,
-        priority,
-        bookedAt,
-        'confirmed',
+        PRIORITY_TO_AR[priority],
+        STATUS_TO_AR.confirmed,
+        feeEgp,
+        PAY_METHOD_TO_AR[paymentMethod],
+        PAY_STATUS_TO_AR[paymentStatus],
+        paymentRef,
         sanitizeCell(body.notes || ''),
         0,
-        'no',
+        'لا',
       ]);
 
+      const queue = refreshQueueOrderColumn(sheet);
       const rows = readAllRows();
-      const queue = computePriorityQueue(rows);
       const created = queue.find(function (q) {
         return q.id === id;
       });
@@ -314,6 +527,26 @@ function doPost(e) {
         entry: created,
         bookings: rows.map(stripInternal),
         queue: queue,
+      });
+    }
+
+    if (action === 'update_payment') {
+      const id = String(body.id || '');
+      const nextPayStatus =
+        ALLOWED_PAYMENT_STATUSES.indexOf(body.paymentStatus) >= 0 ? body.paymentStatus : 'paid';
+      const rows = readAllRows();
+      const target = rows.find(function (r) {
+        return r.id === id;
+      });
+      if (!target) {
+        return jsonResponse({ ok: false, error: 'الحجز غير موجود' });
+      }
+      sheet.getRange(target.rowIndex, 16).setValue(PAY_STATUS_TO_AR[nextPayStatus]);
+      const updatedRows = readAllRows();
+      return jsonResponse({
+        ok: true,
+        bookings: updatedRows.map(stripInternal),
+        queue: computePriorityQueue(updatedRows),
       });
     }
 
@@ -331,16 +564,17 @@ function doPost(e) {
         return jsonResponse({ ok: false, error: 'الحجز غير موجود' });
       }
       const nextTime = shiftTime(target.appointmentTime, delta);
-      sheet.getRange(target.rowIndex, 9).setValue(nextTime);
-      sheet.getRange(target.rowIndex, 12).setValue('postponed');
-      sheet.getRange(target.rowIndex, 14).setValue(target.postponeCount + 1);
-      sheet.getRange(target.rowIndex, 15).setValue('no'); // re-arm reminder for the new time
+      sheet.getRange(target.rowIndex, 11).setValue(nextTime);
+      sheet.getRange(target.rowIndex, 13).setValue(STATUS_TO_AR.postponed);
+      sheet.getRange(target.rowIndex, 19).setValue(target.postponeCount + 1);
+      sheet.getRange(target.rowIndex, 20).setValue('لا'); // re-arm reminder
 
+      const queue = refreshQueueOrderColumn(sheet);
       const updatedRows = readAllRows();
       return jsonResponse({
         ok: true,
         bookings: updatedRows.map(stripInternal),
-        queue: computePriorityQueue(updatedRows),
+        queue: queue,
       });
     }
 
@@ -356,18 +590,19 @@ function doPost(e) {
       if (action === 'in_room') {
         rows.forEach(function (r) {
           if (r.status === 'in_room' && r.id !== id) {
-            sheet.getRange(r.rowIndex, 12).setValue('confirmed');
+            sheet.getRange(r.rowIndex, 13).setValue(STATUS_TO_AR.confirmed);
           }
         });
       }
       const nextStatus = action === 'cancel' ? 'cancelled' : action;
-      sheet.getRange(target.rowIndex, 12).setValue(nextStatus);
+      sheet.getRange(target.rowIndex, 13).setValue(STATUS_TO_AR[nextStatus]);
 
+      const queue = refreshQueueOrderColumn(sheet);
       const updatedRows = readAllRows();
       return jsonResponse({
         ok: true,
         bookings: updatedRows.map(stripInternal),
-        queue: computePriorityQueue(updatedRows),
+        queue: queue,
       });
     }
 
@@ -382,7 +617,6 @@ function doPost(e) {
 /**
  * Trigger اختياري: فعّله من Triggers ليعمل كل 5 دقائق
  * يبحث عن المواعيد المتبقي عليها ساعة (55 إلى 65 دقيقة) لإرسال التذكير الصوتي أو واتساب
- * اربطه بمزود الاتصال الصوتي (مثل Twilio) عبر Script Properties دون كتابة مفاتيح داخل الكود.
  */
 function checkOneHourReminders() {
   const sheet = getSheet();
@@ -392,18 +626,22 @@ function checkOneHourReminders() {
   const nowMinutes = now.getHours() * 60 + now.getMinutes();
 
   rows.forEach(function (row) {
-    if (row.status === 'cancelled' || row.reminderSent === 'yes') return;
+    if (row.status === 'cancelled' || row.reminderSent === 'نعم' || row.reminderSent === 'yes') {
+      return;
+    }
     if (row.date !== todayStr) return;
 
     const diff = timeToMinutes(row.appointmentTime) - nowMinutes;
     if (diff >= 55 && diff <= 65) {
-      // هنا يمكنك استدعاء UrlFetchApp لإرسال التذكير الصوتي / الواتساب باستخدام مفاتيح محفوظة في PropertiesService
-      // مثال:
-      // const twilioSid = PropertiesService.getScriptProperties().getProperty('TWILIO_SID');
       Logger.log(
-        'Reminder due for: ' + row.childName + ' | phone: ' + row.phone + ' | at: ' + row.appointmentTime
+        'Reminder due for: ' +
+          row.childName +
+          ' | phone: ' +
+          row.phone +
+          ' | at: ' +
+          row.appointmentTime
       );
-      sheet.getRange(row.rowIndex, 15).setValue('yes');
+      sheet.getRange(row.rowIndex, 20).setValue('نعم');
     }
   });
 }

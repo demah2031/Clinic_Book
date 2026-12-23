@@ -5,6 +5,7 @@ import {
   Check,
   MessageCircle,
   PhoneCall,
+  Wallet,
   X,
 } from 'lucide-react';
 import {
@@ -13,17 +14,20 @@ import {
   formatTimeArabic,
   getBookedSlotsForDate,
   getNextOpenDateIso,
+  getServiceFee,
   getTodayIso,
   getWorkingHoursForDate,
   isDatePast,
   isSlotPastForToday,
   normalizeEgyptianPhone,
+  PAYMENT_METHOD_LABEL,
   PRIORITY_META,
   SERVICES,
 } from '../data/clinicData';
 import {
   Booking,
   ClinicSettings,
+  PaymentMethod,
   PriorityLevel,
   QueueEntry,
 } from '../types/clinic';
@@ -63,6 +67,12 @@ export function BookingModal({
   const [date, setDate] = useState(() => getNextOpenDateIso());
   const [appointmentTime, setAppointmentTime] = useState('16:00');
   const [priority, setPriority] = useState<PriorityLevel>('standard');
+  const [paymentChoice, setPaymentChoice] = useState<'clinic' | 'prepaid'>('clinic');
+  const [prepaidChannel, setPrepaidChannel] = useState<'vodafone_cash' | 'instapay'>(
+    'vodafone_cash'
+  );
+  const [paymentRef, setPaymentRef] = useState('');
+  const [copiedAccount, setCopiedAccount] = useState<'vodafone_cash' | 'instapay' | null>(null);
   const [notes, setNotes] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [confirmedEntry, setConfirmedEntry] = useState<QueueEntry | null>(null);
@@ -96,6 +106,7 @@ export function BookingModal({
     setError(null);
     setConfirmedEntry(null);
     setCopied(false);
+    setCopiedAccount(null);
     setDate(getNextOpenDateIso());
     if (initialServiceId) {
       setServiceId(initialServiceId);
@@ -191,6 +202,10 @@ export function BookingModal({
       return;
     }
 
+    const resolvedPaymentMethod: PaymentMethod =
+      settings.paymentEnabled && paymentChoice === 'prepaid' ? prepaidChannel : 'clinic';
+    const effectiveFee = getServiceFee(selectedService.id, settings);
+
     const entry = onCreateBooking({
       childName: childName.trim(),
       childAge: childAge.trim() || 'غير محدد',
@@ -202,9 +217,27 @@ export function BookingModal({
       appointmentTime,
       priority,
       notes: notes.trim() || undefined,
+      feeEgp: effectiveFee,
+      paymentMethod: resolvedPaymentMethod,
+      paymentStatus:
+        resolvedPaymentMethod === 'clinic' ? 'unpaid_clinic' : 'pending_verification',
+      paymentRef:
+        resolvedPaymentMethod !== 'clinic' && paymentRef.trim()
+          ? paymentRef.trim().slice(0, 40)
+          : undefined,
     });
 
     setConfirmedEntry(entry);
+  };
+
+  const handleCopyAccount = async (channel: 'vodafone_cash' | 'instapay', value: string) => {
+    try {
+      await navigator.clipboard.writeText(value);
+      setCopiedAccount(channel);
+      setTimeout(() => setCopiedAccount(null), 2000);
+    } catch {
+      // Ignore clipboard failure
+    }
   };
 
   const handleCopyMessage = async (text: string) => {
@@ -224,6 +257,9 @@ export function BookingModal({
     setPhone('');
     setNotes('');
     setPriority('standard');
+    setPaymentChoice('clinic');
+    setPaymentRef('');
+    setCopiedAccount(null);
     setConfirmedEntry(null);
     onClose();
   };
@@ -358,11 +394,14 @@ export function BookingModal({
                   }}
                   className="w-full rounded-xl border border-[#0F2942]/15 bg-[#F6FBFF] px-4 py-3 text-sm font-medium text-[#0F2942] focus:border-[#0D9488] focus:bg-white focus:outline-none focus:ring-3 focus:ring-[#0D9488]/12"
                 >
-                  {SERVICES.map((srv) => (
-                    <option key={srv.id} value={srv.id}>
-                      {srv.title} — {srv.feeEgp} جنيه
-                    </option>
-                  ))}
+                  {SERVICES.map((srv) => {
+                    const fee = getServiceFee(srv.id, settings);
+                    return (
+                      <option key={srv.id} value={srv.id}>
+                        {settings.showPrices ? `${srv.title} — ${fee} جنيه` : srv.title}
+                      </option>
+                    );
+                  })}
                 </select>
               </div>
               <div>
@@ -479,6 +518,138 @@ export function BookingModal({
               </div>
             </div>
 
+            {/* Optional Payment Selection */}
+            {settings.paymentEnabled && (
+              <div className="space-y-3 rounded-2xl border border-[#0F2942]/10 bg-[#FBFDFF] p-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1.5 text-sm font-bold text-[#0F2942]">
+                    <Wallet className="h-4 w-4 text-[#0D9488]" />
+                    <span>طريقة الدفع (اختياري)</span>
+                  </span>
+                  {settings.showPrices && (
+                    <span className="text-xs font-bold text-[#0F766E] tabular-nums">
+                      قيمة الكشف: {getServiceFee(selectedService.id, settings)} جنيه
+                    </span>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setPaymentChoice('clinic')}
+                    className={`rounded-xl border p-3 text-center transition-all cursor-pointer ${
+                      paymentChoice === 'clinic'
+                        ? 'border-[#0D9488] bg-[#E6F7F5] text-[#0F2942] shadow-sm'
+                        : 'border-[#0F2942]/10 bg-white text-[#4A6580] hover:bg-[#F6FBFF]'
+                    }`}
+                  >
+                    <p className="text-xs sm:text-sm font-bold">الدفع في العيادة</p>
+                    <p className="mt-0.5 text-[10px] sm:text-[11px] text-[#4A6580]">
+                      عند الوصول للاستقبال
+                    </p>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setPaymentChoice('prepaid')}
+                    className={`rounded-xl border p-3 text-center transition-all cursor-pointer ${
+                      paymentChoice === 'prepaid'
+                        ? 'border-[#0D9488] bg-[#E6F7F5] text-[#0F2942] shadow-sm'
+                        : 'border-[#0F2942]/10 bg-white text-[#4A6580] hover:bg-[#F6FBFF]'
+                    }`}
+                  >
+                    <p className="text-xs sm:text-sm font-bold">الدفع مقدمًا</p>
+                    <p className="mt-0.5 text-[10px] sm:text-[11px] text-[#4A6580]">
+                      فودافون كاش · إنستاباي
+                    </p>
+                  </button>
+                </div>
+
+                {paymentChoice === 'prepaid' && (
+                  <div className="space-y-3 pt-1">
+                    <div className="grid grid-cols-2 gap-2">
+                      {(['vodafone_cash', 'instapay'] as const).map((ch) => {
+                        const active = prepaidChannel === ch;
+                        return (
+                          <button
+                            key={ch}
+                            type="button"
+                            onClick={() => setPrepaidChannel(ch)}
+                            className={`rounded-xl border py-2 px-3 text-xs font-bold transition-colors cursor-pointer ${
+                              active
+                                ? ch === 'vodafone_cash'
+                                  ? 'border-[#DC2626] bg-[#FEF2F2] text-[#B91C1C]'
+                                  : 'border-[#7C3AED] bg-[#F5F3FF] text-[#6D28D9]'
+                                : 'border-[#0F2942]/10 bg-white text-[#4A6580]'
+                            }`}
+                          >
+                            {PAYMENT_METHOD_LABEL[ch]}
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-white border border-[#0F2942]/10 px-4 py-3">
+                      <div className="text-xs">
+                        <p className="text-[#4A6580]">
+                          {prepaidChannel === 'vodafone_cash'
+                            ? 'رقم محفظة فودافون كاش:'
+                            : 'عنوان إنستاباي (InstaPay):'}
+                        </p>
+                        <p
+                          dir="ltr"
+                          className="mt-0.5 text-sm font-extrabold text-[#0F2942] tabular-nums text-right"
+                        >
+                          {prepaidChannel === 'vodafone_cash'
+                            ? settings.vodafoneCashNumber
+                            : settings.instapayHandle}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleCopyAccount(
+                            prepaidChannel,
+                            prepaidChannel === 'vodafone_cash'
+                              ? settings.vodafoneCashNumber
+                              : settings.instapayHandle
+                          )
+                        }
+                        className="inline-flex items-center gap-1 rounded-lg bg-[#E6F7F5] px-3 py-1.5 text-xs font-bold text-[#0F766E] hover:bg-[#CCFBF1] cursor-pointer"
+                      >
+                        {copiedAccount === prepaidChannel ? (
+                          <Check className="h-3.5 w-3.5" />
+                        ) : (
+                          <Copy className="h-3.5 w-3.5" />
+                        )}
+                        <span>{copiedAccount === prepaidChannel ? 'تم النسخ' : 'نسخ'}</span>
+                      </button>
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-bold text-[#4A6580] mb-1">
+                        رقم مرجع التحويل أو آخر 4 أرقام من المحفظة (اختياري)
+                      </label>
+                      <input
+                        type="text"
+                        dir="ltr"
+                        value={paymentRef}
+                        onChange={(e) => setPaymentRef(e.target.value)}
+                        placeholder="مثال: 8421"
+                        className="w-full rounded-xl border border-[#0F2942]/15 bg-white px-3.5 py-2 text-right text-sm tabular-nums text-[#0F2942] focus:border-[#0D9488] focus:outline-none"
+                      />
+                    </div>
+
+                    <p className="text-[11px] text-[#4A6580] leading-relaxed">
+                      {settings.showPrices
+                        ? `يُراجع الدفع فور إرسال صورة إيصال التحويل مع رسالة الواتساب.`
+                        : `يتم تأكيد قيمة الكشف مع الاستقبال عبر الواتساب قبل التحويل.`}
+                    </p>
+                  </div>
+                )}
+              </div>
+            )}
+
             <div>
               <label className="block text-sm font-bold text-[#0F2942] mb-1.5">
                 ملاحظات للطبيب (اختياري)
@@ -538,7 +709,7 @@ export function BookingModal({
             </div>
 
             {(() => {
-              const waText = buildWhatsappMessage(confirmedEntry);
+              const waText = buildWhatsappMessage(confirmedEntry, settings.showPrices);
               const waUrl = buildWhatsappUrl(confirmedEntry.phone, waText);
               return (
                 <div className="space-y-3">

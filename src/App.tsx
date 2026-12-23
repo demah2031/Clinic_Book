@@ -26,6 +26,7 @@ import {
   ClinicAnnouncement,
   ClinicSettings,
   NotificationPrefs,
+  PaymentStatus,
   QueueEntry,
   ServiceItem,
   UploadedAudioMeta,
@@ -41,6 +42,9 @@ import {
   fetchAllFromGas,
   isGasConfigured,
   postponeBookingInGas,
+  saveSettingsInGas,
+  updateBookingStatusInGas,
+  updatePaymentInGas,
 } from './utils/gasApi';
 import {
   buildPeriodicReminderBody,
@@ -73,8 +77,17 @@ export default function App() {
     try {
       const raw = localStorage.getItem(SETTINGS_STORAGE_KEY);
       if (raw) {
-        const parsed = JSON.parse(raw) as ClinicSettings;
-        if (parsed && typeof parsed.bookingOpen === 'boolean') return parsed;
+        const parsed = JSON.parse(raw) as Partial<ClinicSettings>;
+        if (parsed && typeof parsed.bookingOpen === 'boolean') {
+          return {
+            ...DEFAULT_SETTINGS,
+            ...parsed,
+            serviceFees: {
+              ...DEFAULT_SETTINGS.serviceFees,
+              ...(parsed.serviceFees || {}),
+            },
+          };
+        }
       }
     } catch {
       // Use defaults
@@ -160,6 +173,16 @@ export default function App() {
       .then((res) => {
         if (!active || !res) return;
         if (res.bookings.length > 0) setBookings(res.bookings);
+        if (res.settings) {
+          setSettings((prev) => ({
+            ...prev,
+            ...res.settings,
+            serviceFees: {
+              ...prev.serviceFees,
+              ...(res.settings?.serviceFees || {}),
+            },
+          }));
+        }
       })
       .catch(() => {});
     return () => {
@@ -279,6 +302,26 @@ export default function App() {
     }
   };
 
+  const handleUpdateSettings = (next: ClinicSettings) => {
+    setSettings(next);
+    if (isGasConfigured()) {
+      saveSettingsInGas(next).catch(() => {});
+    }
+  };
+
+  const handleUpdatePaymentStatus = (id: string, nextStatus: PaymentStatus) => {
+    setBookings((prev) =>
+      prev.map((b) => (b.id === id ? { ...b, paymentStatus: nextStatus } : b))
+    );
+    if (isGasConfigured()) {
+      updatePaymentInGas(id, nextStatus)
+        .then((res) => {
+          if (res.bookings && Array.isArray(res.bookings)) setBookings(res.bookings);
+        })
+        .catch(() => {});
+    }
+  };
+
   const handleMarkInRoom = (id: string) => {
     setBookings((prev) =>
       prev.map((b) => {
@@ -288,12 +331,26 @@ export default function App() {
       })
     );
     playSoftReceptionChime();
+    if (isGasConfigured()) {
+      updateBookingStatusInGas(id, 'in_room')
+        .then((res) => {
+          if (res.bookings && Array.isArray(res.bookings)) setBookings(res.bookings);
+        })
+        .catch(() => {});
+    }
   };
 
   const handleMarkCompleted = (id: string) => {
     setBookings((prev) =>
       prev.map((b) => (b.id === id ? { ...b, status: 'completed' } : b))
     );
+    if (isGasConfigured()) {
+      updateBookingStatusInGas(id, 'completed')
+        .then((res) => {
+          if (res.bookings && Array.isArray(res.bookings)) setBookings(res.bookings);
+        })
+        .catch(() => {});
+    }
   };
 
   const handleCallNext = () => {
@@ -307,6 +364,10 @@ export default function App() {
       })
     );
     playSoftReceptionChime();
+    if (isGasConfigured()) {
+      if (current) updateBookingStatusInGas(current.id, 'completed').catch(() => {});
+      if (nextWaiting) updateBookingStatusInGas(nextWaiting.id, 'in_room').catch(() => {});
+    }
   };
 
   const handleAddAnnouncement = (ann: Omit<ClinicAnnouncement, 'id' | 'dateLabel'>) => {
@@ -372,7 +433,10 @@ export default function App() {
 
   return (
     <div className="min-h-screen bg-[#F6FBFF] text-[#0F2942] overflow-x-clip">
-      <Header onOpenBooking={() => handleOpenBooking()} />
+      <Header
+        onOpenBooking={() => handleOpenBooking()}
+        onOpenDashboard={() => setDashboardOpen(true)}
+      />
 
       <main>
         <HeroSection
@@ -382,7 +446,7 @@ export default function App() {
           totalActiveToday={priorityQueue.length}
         />
 
-        <ServicesSection onSelectService={(srv) => handleOpenBooking(srv)} />
+        <ServicesSection settings={settings} onSelectService={(srv) => handleOpenBooking(srv)} />
 
         <PriorityQueueSection
           queue={priorityQueue}
@@ -409,6 +473,7 @@ export default function App() {
         <PatientLookupSection
           allBookings={bookings}
           queue={priorityQueue}
+          settings={settings}
           lookupPhone={lookupPhone}
           notifPrefs={notifPrefs}
           onUpdateNotifPrefs={setNotifPrefs}
@@ -440,10 +505,11 @@ export default function App() {
         allBookings={bookings}
         settings={settings}
         announcements={announcements}
-        onUpdateSettings={setSettings}
+        onUpdateSettings={handleUpdateSettings}
         onCallNext={handleCallNext}
         onMarkInRoom={handleMarkInRoom}
         onMarkCompleted={handleMarkCompleted}
+        onUpdatePaymentStatus={handleUpdatePaymentStatus}
         onPostpone={handlePostponeBooking}
         onCancel={handleCancelBooking}
         onAddAnnouncement={handleAddAnnouncement}

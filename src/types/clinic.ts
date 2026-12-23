@@ -2,6 +2,10 @@ export type PriorityLevel = 'urgent' | 'standard' | 'followup';
 
 export type BookingStatus = 'confirmed' | 'postponed' | 'in_room' | 'completed' | 'cancelled';
 
+export type PaymentMethod = 'clinic' | 'vodafone_cash' | 'instapay';
+
+export type PaymentStatus = 'unpaid_clinic' | 'pending_verification' | 'paid';
+
 export interface ServiceItem {
   id: string;
   orderLabel: string;
@@ -31,6 +35,10 @@ export interface Booking {
   status: BookingStatus;
   notes?: string;
   postponeCount: number;
+  feeEgp?: number;
+  paymentMethod?: PaymentMethod;
+  paymentStatus?: PaymentStatus;
+  paymentRef?: string;
 }
 
 export interface QueueEntry extends Booking {
@@ -58,6 +66,11 @@ export interface ClinicSettings {
   bookingOpen: boolean;
   dailyCap: number;
   staffPin: string;
+  showPrices: boolean;
+  serviceFees: Record<string, number>;
+  paymentEnabled: boolean;
+  vodafoneCashNumber: string;
+  instapayHandle: string;
 }
 
 export interface WeeklyScheduleItem {

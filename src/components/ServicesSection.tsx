@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { ArrowLeft, Clock } from 'lucide-react';
-import { SERVICES } from '../data/clinicData';
-import { ServiceItem } from '../types/clinic';
+import { getServiceFee, SERVICES } from '../data/clinicData';
+import { ClinicSettings, ServiceItem } from '../types/clinic';
 import {
   PlayfulStarSvg,
   ServiceMiniIllustration,
@@ -9,10 +9,11 @@ import {
 } from './PlayfulShapes';
 
 interface ServicesSectionProps {
+  settings: ClinicSettings;
   onSelectService: (service: ServiceItem) => void;
 }
 
-export function ServicesSection({ onSelectService }: ServicesSectionProps) {
+export function ServicesSection({ settings, onSelectService }: ServicesSectionProps) {
   const [failedImages, setFailedImages] = useState<Record<string, boolean>>({});
 
   return (
@@ -95,8 +96,14 @@ export function ServicesSection({ onSelectService }: ServicesSectionProps) {
                         <Clock className="h-3.5 w-3.5" />
                         {service.durationMinutes} دقيقة
                       </span>
-                      <span aria-hidden="true">·</span>
-                      <span>{service.feeEgp} جنيه</span>
+                      {settings.showPrices && (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <span className="font-bold text-[#0F2942]">
+                            {getServiceFee(service.id, settings)} جنيه
+                          </span>
+                        </>
+                      )}
                     </div>
 
                     <h3

@@ -1,4 +1,4 @@
-import { Booking, QueueEntry } from '../types/clinic';
+import { Booking, ClinicSettings, PaymentStatus, QueueEntry } from '../types/clinic';
 
 const RAW_GAS_URL = (import.meta.env.VITE_GAS_WEB_APP_URL as string | undefined) || '';
 
@@ -12,6 +12,7 @@ interface GasAllResponse {
   ok: boolean;
   bookings?: Booking[];
   queue?: QueueEntry[];
+  settings?: Partial<ClinicSettings> | null;
   entry?: QueueEntry;
   error?: string;
 }
@@ -19,6 +20,7 @@ interface GasAllResponse {
 export async function fetchAllFromGas(): Promise<{
   bookings: Booking[];
   queue: QueueEntry[];
+  settings?: Partial<ClinicSettings> | null;
 } | null> {
   if (!isGasConfigured()) return null;
   const url = `${GAS_WEB_APP_URL}?action=all`;
@@ -28,7 +30,7 @@ export async function fetchAllFromGas(): Promise<{
   if (!data.ok || !Array.isArray(data.bookings) || !Array.isArray(data.queue)) {
     throw new Error(data.error || 'استجابة غير متوقعة من Google Sheets');
   }
-  return { bookings: data.bookings, queue: data.queue };
+  return { bookings: data.bookings, queue: data.queue, settings: data.settings };
 }
 
 async function postToGas(payload: Record<string, unknown>): Promise<GasAllResponse> {
@@ -61,4 +63,33 @@ export async function postponeBookingInGas(
 
 export async function cancelBookingInGas(id: string): Promise<GasAllResponse> {
   return postToGas({ action: 'cancel', id });
+}
+
+export async function updateBookingStatusInGas(
+  id: string,
+  status: 'in_room' | 'completed'
+): Promise<GasAllResponse> {
+  return postToGas({ action: status, id });
+}
+
+export async function updatePaymentInGas(
+  id: string,
+  paymentStatus: PaymentStatus
+): Promise<GasAllResponse> {
+  return postToGas({ action: 'update_payment', id, paymentStatus });
+}
+
+export async function saveSettingsInGas(settings: ClinicSettings): Promise<GasAllResponse> {
+  return postToGas({
+    action: 'save_settings',
+    settings: {
+      bookingOpen: settings.bookingOpen,
+      dailyCap: settings.dailyCap,
+      showPrices: settings.showPrices,
+      serviceFees: settings.serviceFees,
+      paymentEnabled: settings.paymentEnabled,
+      vodafoneCashNumber: settings.vodafoneCashNumber,
+      instapayHandle: settings.instapayHandle,
+    },
+  });
 }
