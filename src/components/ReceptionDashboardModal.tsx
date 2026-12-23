@@ -1,12 +1,16 @@
 import { useMemo, useState, type FormEvent } from 'react';
 import {
+  BarChart3,
   CheckCircle2,
   Download,
+  ExternalLink,
   Eye,
   EyeOff,
+  FileImage,
   Lock,
   Megaphone,
   MessageCircle,
+  Minus,
   Play,
   Plus,
   Search,
@@ -19,19 +23,23 @@ import {
 import {
   BOOKING_STATUS_LABEL,
   buildWhatsappUrl,
+  computeClinicSummary,
   exportBookingsToCsv,
   formatTimeArabic,
+  getServiceDurationMinutes,
   getServiceFee,
   getTodayIso,
   PAYMENT_METHOD_LABEL,
   PAYMENT_STATUS_LABEL,
   PRIORITY_META,
+  type ReportPeriod,
   SERVICES,
 } from '../data/clinicData';
 import {
   Booking,
   ClinicAnnouncement,
   ClinicSettings,
+  PaymentMethod,
   PaymentStatus,
   QueueEntry,
 } from '../types/clinic';
@@ -43,6 +51,7 @@ interface ReceptionDashboardModalProps {
   allBookings: Booking[];
   settings: ClinicSettings;
   announcements: ClinicAnnouncement[];
+  lastQueueNotice: string | null;
   onUpdateSettings: (next: ClinicSettings) => void;
   onCallNext: () => void;
   onMarkInRoom: (id: string) => void;
@@ -61,6 +70,7 @@ export function ReceptionDashboardModal({
   allBookings,
   settings,
   announcements,
+  lastQueueNotice,
   onUpdateSettings,
   onCallNext,
   onMarkInRoom,
@@ -74,12 +84,25 @@ export function ReceptionDashboardModal({
   const [pinInput, setPinInput] = useState('');
   const [unlocked, setUnlocked] = useState(false);
   const [pinError, setPinError] = useState<string | null>(null);
-  const [tab, setTab] = useState<'queue' | 'pricing' | 'updates' | 'settings'>('queue');
+  const [tab, setTab] = useState<'queue' | 'reports' | 'pricing' | 'updates' | 'settings'>(
+    'queue'
+  );
 
   // Doctor queue filters
   const [dateFilterMode, setDateFilterMode] = useState<'today' | 'all' | 'custom'>('all');
   const [customDate, setCustomDate] = useState(getTodayIso());
   const [searchQuery, setSearchQuery] = useState('');
+  const [hideFinished, setHideFinished] = useState(false);
+
+  // Reports period switcher
+  const [reportPeriod, setReportPeriod] = useState<ReportPeriod>('daily');
+
+  // Receipt preview overlay
+  const [previewProof, setPreviewProof] = useState<{
+    childName: string;
+    url: string;
+    isExternal: boolean;
+  } | null>(null);
 
   // New announcement form state
   const [annTitle, setAnnTitle] = useState('');
@@ -88,10 +111,10 @@ export function ReceptionDashboardModal({
 
   const todayIso = getTodayIso();
 
-  const queueRankById = useMemo(() => {
-    const map: Record<string, number> = {};
+  const queueById = useMemo(() => {
+    const map: Record<string, QueueEntry> = {};
     queue.forEach((q) => {
-      map[q.id] = q.queueNumber;
+      map[q.id] = q;
     });
     return map;
   }, [queue]);
@@ -100,6 +123,7 @@ export function ReceptionDashboardModal({
     const q = searchQuery.trim().toLowerCase();
     return allBookings
       .filter((b) => {
+        if (hideFinished && (b.status === 'completed' || b.status === 'cancelled')) return false;
         if (dateFilterMode === 'today' && b.date !== todayIso) return false;
         if (dateFilterMode === 'custom' && b.date !== customDate) return false;
         if (!q) return true;
@@ -112,14 +136,18 @@ export function ReceptionDashboardModal({
       })
       .slice()
       .sort((a, b) => {
-        // Active queue items first ordered by queue rank, then completed/cancelled
-        const rA = queueRankById[a.id] ?? 9999;
-        const rB = queueRankById[b.id] ?? 9999;
+        const rA = queueById[a.id]?.queueNumber ?? 9999;
+        const rB = queueById[b.id]?.queueNumber ?? 9999;
         if (rA !== rB) return rA - rB;
         if (a.date !== b.date) return b.date.localeCompare(a.date);
         return b.bookedAt - a.bookedAt;
       });
-  }, [allBookings, dateFilterMode, customDate, todayIso, searchQuery, queueRankById]);
+  }, [allBookings, hideFinished, dateFilterMode, customDate, todayIso, searchQuery, queueById]);
+
+  const summaryReport = useMemo(
+    () => computeClinicSummary(allBookings, reportPeriod, settings),
+    [allBookings, reportPeriod, settings]
+  );
 
   if (!isOpen) return null;
 
@@ -146,8 +174,8 @@ export function ReceptionDashboardModal({
     setAnnBody('');
   };
 
-  const handleFeeChange = (serviceId: string, rawValue: string) => {
-    const val = Math.max(0, Math.min(50000, Number(rawValue) || 0));
+  const handleFeeChange = (serviceId: string, nextVal: number) => {
+    const val = Math.max(0, Math.min(50000, Math.round(nextVal)));
     onUpdateSettings({
       ...settings,
       serviceFees: {
@@ -157,7 +185,17 @@ export function ReceptionDashboardModal({
     });
   };
 
-  const todayAllCount = allBookings.filter((b) => b.date === todayIso && b.status !== 'cancelled').length;
+  const handleRaiseAllFees = (delta: number) => {
+    const nextFees: Record<string, number> = { ...settings.serviceFees };
+    SERVICES.forEach((srv) => {
+      nextFees[srv.id] = Math.max(0, Math.min(50000, getServiceFee(srv.id, settings) + delta));
+    });
+    onUpdateSettings({ ...settings, serviceFees: nextFees });
+  };
+
+  const todayAllCount = allBookings.filter(
+    (b) => b.date === todayIso && b.status !== 'cancelled'
+  ).length;
   const completedCount = allBookings.filter((b) => b.status === 'completed').length;
   const cancelledCount = allBookings.filter((b) => b.status === 'cancelled').length;
   const pendingVerifyCount = allBookings.filter(
@@ -167,6 +205,13 @@ export function ReceptionDashboardModal({
     .filter((b) => b.status !== 'cancelled' && b.paymentStatus === 'paid')
     .reduce((sum, b) => sum + (b.feeEgp ?? getServiceFee(b.serviceId, settings)), 0);
   const inRoomEntry = queue.find((q) => q.status === 'in_room');
+  const waitingOutside = queue.filter((q) => q.status !== 'in_room');
+  const totalEstMinutesRemaining = waitingOutside.reduce(
+    (sum, item) => sum + getServiceDurationMinutes(item.serviceId),
+    0
+  );
+
+  const maxServiceCount = Math.max(1, ...summaryReport.topServices.map((s) => s.count));
 
   return (
     <div
@@ -190,7 +235,7 @@ export function ReceptionDashboardModal({
                 واجهة الطبيب والاستقبال · د. رضوان
               </h2>
               <p className="text-xs text-[#4A6580]">
-                متابعة الحاجزين والمواعيد، التحكم في عرض الأسعار، ومراجعة الدفع
+                حركة العيادة المباشرة، التقارير المالية، التحكم في الأسعار، ومراجعة إيصالات الدفع
               </p>
             </div>
           </div>
@@ -224,9 +269,7 @@ export function ReceptionDashboardModal({
               placeholder="••••"
               className="mt-5 w-full rounded-2xl border border-[#0F2942]/15 bg-[#F6FBFF] px-4 py-3.5 text-center text-2xl font-bold tracking-[0.4em] text-[#0F2942] focus:border-[#0D9488] focus:bg-white focus:outline-none focus:ring-4 focus:ring-[#0D9488]/12"
             />
-            {pinError && (
-              <p className="mt-2.5 text-xs font-bold text-[#DC2626]">{pinError}</p>
-            )}
+            {pinError && <p className="mt-2.5 text-xs font-bold text-[#DC2626]">{pinError}</p>}
             <button
               type="submit"
               className="mt-5 w-full rounded-full bg-[#0D9488] py-3.5 text-sm font-bold text-white shadow-md hover:bg-[#0F766E] transition-colors cursor-pointer"
@@ -235,7 +278,14 @@ export function ReceptionDashboardModal({
             </button>
           </form>
         ) : (
-          <div className="p-6 sm:p-7 space-y-6">
+          <div className="p-6 sm:p-7 space-y-5">
+            {/* Live Queue Action Notice */}
+            {lastQueueNotice && (
+              <div className="rounded-2xl bg-[#E6F7F5] border border-[#0D9488]/30 px-4 py-3 text-xs sm:text-sm font-bold text-[#0F766E]">
+                {lastQueueNotice}
+              </div>
+            )}
+
             {/* KPI Summary Row */}
             <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 text-center">
               <div className="rounded-2xl bg-[#F0F9FF] p-3.5">
@@ -245,9 +295,9 @@ export function ReceptionDashboardModal({
                 </p>
               </div>
               <div className="rounded-2xl bg-[#E6F7F5] p-3.5">
-                <p className="text-[11px] font-bold text-[#0F766E]">الانتظار النشط</p>
+                <p className="text-[11px] font-bold text-[#0F766E]">اللي قاعدين بالخارج</p>
                 <p className="font-display text-2xl font-extrabold text-[#0F2942] tabular-nums">
-                  {queue.length}
+                  {waitingOutside.length}
                 </p>
               </div>
               <div className="rounded-2xl bg-[#EAF4FF] p-3.5">
@@ -293,7 +343,17 @@ export function ReceptionDashboardModal({
                     tab === 'queue' ? 'bg-white text-[#0D9488] shadow-sm' : 'text-[#4A6580]'
                   }`}
                 >
-                  الحاجزون والمواعيد ({allBookings.length})
+                  حركة العيادة ({allBookings.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setTab('reports')}
+                  className={`inline-flex items-center gap-1 rounded-lg px-3.5 py-2 text-xs sm:text-sm font-bold transition-colors cursor-pointer ${
+                    tab === 'reports' ? 'bg-white text-[#0D9488] shadow-sm' : 'text-[#4A6580]'
+                  }`}
+                >
+                  <BarChart3 className="h-3.5 w-3.5" />
+                  <span>التقارير والملخص</span>
                 </button>
                 <button
                   type="button"
@@ -320,7 +380,7 @@ export function ReceptionDashboardModal({
                     tab === 'settings' ? 'bg-white text-[#0D9488] shadow-sm' : 'text-[#4A6580]'
                   }`}
                 >
-                  إعدادات الحجز
+                  إعدادات
                 </button>
               </div>
 
@@ -328,7 +388,7 @@ export function ReceptionDashboardModal({
                 <button
                   type="button"
                   onClick={() => exportBookingsToCsv(allBookings)}
-                  className="inline-flex items-center gap-2 rounded-full border border-[#0D9488]/30 bg-[#F0FDFA] px-4 py-2 text-xs sm:text-sm font-bold text-[#0F766E] hover:bg-[#CCFBF1] transition-colors cursor-pointer"
+                  className="inline-flex items-center gap-1.5 rounded-full border border-[#0D9488]/30 bg-[#F0FDFA] px-3.5 py-2 text-xs sm:text-sm font-bold text-[#0F766E] hover:bg-[#CCFBF1] transition-colors cursor-pointer"
                 >
                   <Download className="h-4 w-4" />
                   <span>تصدير Excel</span>
@@ -337,18 +397,60 @@ export function ReceptionDashboardModal({
                   <button
                     type="button"
                     onClick={onCallNext}
-                    className="inline-flex items-center gap-2 rounded-full bg-[#0D9488] px-4 py-2 text-xs sm:text-sm font-bold text-white shadow-sm hover:bg-[#0F766E] transition-colors cursor-pointer"
+                    className="inline-flex items-center gap-1.5 rounded-full bg-[#0D9488] px-4 py-2 text-xs sm:text-sm font-bold text-white shadow-sm hover:bg-[#0F766E] transition-colors cursor-pointer"
                   >
                     <Play className="h-4 w-4" />
-                    <span>استدعاء الدور التالي</span>
+                    <span>استدعاء الدور التالي وشطب السابق</span>
                   </button>
                 )}
               </div>
             </div>
 
-            {/* Tab 1: Full Doctor & Reception Bookings View */}
+            {/* Tab 1: Clinic Movement & Queue List */}
             {tab === 'queue' && (
               <div className="space-y-4">
+                {/* Summary Strip of Waiting Patients */}
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-[#0F2942] px-5 py-3.5 text-white text-xs sm:text-sm">
+                  <div className="flex flex-wrap items-center gap-2 tabular-nums">
+                    <span className="font-bold text-[#99F6E4]">ملخص اللي قاعدين حاليًا:</span>
+                    <span>
+                      <strong>{waitingOutside.length}</strong> في الانتظار
+                    </span>
+                    <span aria-hidden="true">·</span>
+                    <span>
+                      داخل الكشف:{' '}
+                      <strong>{inRoomEntry ? inRoomEntry.childName : 'لا يوجد حاليًا'}</strong>
+                    </span>
+                    <span aria-hidden="true">·</span>
+                    <span>
+                      الوقت المتوقع لإنهائهم: <strong>{totalEstMinutesRemaining} دقيقة</strong>
+                    </span>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => setHideFinished((prev) => !prev)}
+                    className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-bold transition-colors cursor-pointer ${
+                      hideFinished
+                        ? 'bg-[#F97316] text-white'
+                        : 'bg-white/15 text-white hover:bg-white/25'
+                    }`}
+                  >
+                    {hideFinished ? (
+                      <>
+                        <Eye className="h-3.5 w-3.5" />
+                        <span>إظهار اللي كشفوا ومشيوا</span>
+                      </>
+                    ) : (
+                      <>
+                        <EyeOff className="h-3.5 w-3.5" />
+                        <span>إخفاء اللي كشفوا ومشيوا</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+
+                {/* Search & Date Filter Row */}
                 <div className="flex flex-col sm:flex-row gap-3 items-stretch sm:items-center justify-between">
                   <div className="relative flex-1">
                     <Search className="pointer-events-none absolute right-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-[#4A6580]" />
@@ -392,28 +494,34 @@ export function ReceptionDashboardModal({
 
                 {filteredBookings.length === 0 ? (
                   <p className="py-10 text-center text-sm text-[#4A6580]">
-                    لا توجد حجوزات مطابقة للفلاتر الحالية.
+                    {hideFinished
+                      ? 'لا يوجد منتظرون حاليًا — تم إخفاء كل الحالات التي انتهت.'
+                      : 'لا توجد حجوزات مطابقة للفلاتر الحالية.'}
                   </p>
                 ) : (
                   <div className="space-y-3">
                     {filteredBookings.map((item) => {
-                      const rank = queueRankById[item.id];
+                      const qEntry = queueById[item.id];
+                      const rank = qEntry?.queueNumber;
                       const isInside = item.status === 'in_room';
-                      const isClosedRow =
-                        item.status === 'cancelled' || item.status === 'completed';
+                      const isCompleted = item.status === 'completed';
+                      const isClosedRow = item.status === 'cancelled' || isCompleted;
                       const pMeta = PRIORITY_META[item.priority];
                       const method = item.paymentMethod || 'clinic';
                       const payStatus = item.paymentStatus || 'unpaid_clinic';
                       const fee = item.feeEgp ?? getServiceFee(item.serviceId, settings);
+                      const proofUrl = item.paymentProofUrl || item.paymentProofDataUrl || '';
 
                       return (
                         <div
                           key={item.id}
-                          className={`flex flex-col lg:flex-row lg:items-center justify-between gap-4 rounded-2xl border p-4 ${
+                          className={`flex flex-col lg:flex-row lg:items-center justify-between gap-4 rounded-2xl border p-4 transition-all ${
                             isInside
-                              ? 'bg-[#E6F7F5] border-[#0D9488]/40'
+                              ? 'bg-[#E6F7F5] border-[#0D9488]/45 shadow-sm'
+                              : isCompleted
+                              ? 'bg-[#F1F5F9] border-[#0F2942]/8 opacity-70'
                               : isClosedRow
-                              ? 'bg-[#F8FAFC] border-[#0F2942]/8 opacity-75'
+                              ? 'bg-[#FEF2F2]/50 border-[#DC2626]/15 opacity-70'
                               : 'bg-[#FBFDFF] border-[#0F2942]/10'
                           }`}
                         >
@@ -427,11 +535,17 @@ export function ReceptionDashboardModal({
                                   : 'bg-white text-[#94A3B8]'
                               }`}
                             >
-                              {rank ? `#${rank}` : '—'}
+                              {isCompleted ? '✓' : rank ? `#${rank}` : '—'}
                             </span>
                             <div className="space-y-1">
                               <div className="flex flex-wrap items-center gap-2">
-                                <p className="font-bold text-[#0F2942]">{item.childName}</p>
+                                <p
+                                  className={`font-bold text-[#0F2942] ${
+                                    isCompleted ? 'line-through text-[#64748B]' : ''
+                                  }`}
+                                >
+                                  {item.childName}
+                                </p>
                                 <span className="text-xs text-[#4A6580]">({item.childAge})</span>
                                 <span
                                   className="text-[11px] font-bold"
@@ -439,16 +553,31 @@ export function ReceptionDashboardModal({
                                 >
                                   · {pMeta.label}
                                 </span>
-                                <span className="text-[11px] font-bold text-[#0F2942]/70">
-                                  · {BOOKING_STATUS_LABEL[item.status]}
+                                <span className="text-[11px] font-bold text-[#0F2942]/75">
+                                  ·{' '}
+                                  {isCompleted
+                                    ? 'تم الكشف والانصراف'
+                                    : BOOKING_STATUS_LABEL[item.status]}
                                 </span>
                               </div>
                               <p className="text-xs text-[#4A6580] tabular-nums">
                                 ولي الأمر: {item.parentName} · {item.phone} · {item.serviceTitle}
                               </p>
                               <p className="text-xs font-medium text-[#35516B] tabular-nums">
-                                التاريخ: <strong>{item.date}</strong> · الموعد:{' '}
-                                <strong>{formatTimeArabic(item.appointmentTime)}</strong> ·{' '}
+                                التاريخ: <strong>{item.date}</strong> · الأصلي:{' '}
+                                <strong>{formatTimeArabic(item.appointmentTime)}</strong>
+                                {qEntry && !isInside && (
+                                  <>
+                                    {' '}
+                                    · المتوقع الآن:{' '}
+                                    <strong className="text-[#0D9488]">
+                                      {formatTimeArabic(qEntry.estimatedEnterTime)}
+                                    </strong>{' '}
+                                    ({qEntry.turnAlertLabel})
+                                  </>
+                                )}
+                              </p>
+                              <p className="text-xs font-medium text-[#35516B] tabular-nums">
                                 {fee} جنيه · {PAYMENT_METHOD_LABEL[method]} (
                                 <strong
                                   className={
@@ -471,6 +600,22 @@ export function ReceptionDashboardModal({
                           </div>
 
                           <div className="flex flex-wrap items-center gap-1.5">
+                            {proofUrl && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setPreviewProof({
+                                    childName: item.childName,
+                                    url: proofUrl,
+                                    isExternal: /^https?:\/\//i.test(proofUrl),
+                                  })
+                                }
+                                className="inline-flex items-center gap-1 rounded-xl border border-[#0284C7]/30 bg-[#F0F9FF] px-2.5 py-1.5 text-xs font-bold text-[#0369A1] hover:bg-[#E0F2FE] cursor-pointer"
+                              >
+                                <FileImage className="h-3.5 w-3.5" />
+                                <span>عرض الإيصال</span>
+                              </button>
+                            )}
                             {!isClosedRow && payStatus !== 'paid' && (
                               <button
                                 type="button"
@@ -484,14 +629,16 @@ export function ReceptionDashboardModal({
                             <a
                               href={buildWhatsappUrl(
                                 item.phone,
-                                `مرحباً ${item.parentName}، بخصوص كشف الطفل ${item.childName} يوم ${item.date} الساعة ${formatTimeArabic(item.appointmentTime)} في عيادة د. رضوان.`
+                                qEntry && !isInside
+                                  ? `مرحباً ${item.parentName}، تنبيه من عيادة د. رضوان بخصوص كشف الطفل ${item.childName}: ${qEntry.turnAlertLabel} — الوقت المتوقع المحدّث الآن ${formatTimeArabic(qEntry.estimatedEnterTime)}. يرجى التوجه للاستقبال.`
+                                  : `مرحباً ${item.parentName}، بخصوص كشف الطفل ${item.childName} يوم ${item.date} في عيادة د. رضوان.`
                               )}
                               target="_blank"
                               rel="noreferrer"
                               className="inline-flex items-center gap-1 rounded-xl bg-[#EAF8EE] px-2.5 py-1.5 text-xs font-bold text-[#15803D] hover:bg-[#DCFCE7]"
                             >
                               <MessageCircle className="h-3.5 w-3.5" />
-                              <span>واتساب</span>
+                              <span>{qEntry?.isAlmostTurn ? 'نبّه واتساب' : 'واتساب'}</span>
                             </a>
                             {!isClosedRow && !isInside && (
                               <button
@@ -500,7 +647,7 @@ export function ReceptionDashboardModal({
                                 className="inline-flex items-center gap-1 rounded-xl bg-[#0D9488] px-2.5 py-1.5 text-xs font-bold text-white hover:bg-[#0F766E] cursor-pointer"
                               >
                                 <UserCheck className="h-3.5 w-3.5" />
-                                <span>دخول</span>
+                                <span>دخول الكشف</span>
                               </button>
                             )}
                             {!isClosedRow && (
@@ -539,7 +686,137 @@ export function ReceptionDashboardModal({
               </div>
             )}
 
-            {/* Tab 2: Pricing Visibility, Service Fees & Payment Accounts */}
+            {/* Tab 2: Daily / Weekly / Monthly / Yearly Reports */}
+            {tab === 'reports' && (
+              <div className="space-y-5">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <p className="font-display text-lg font-extrabold text-[#0F2942]">
+                    {summaryReport.periodLabel}
+                  </p>
+                  <div className="inline-flex items-center gap-1 rounded-xl bg-[#F6FBFF] p-1 border border-[#0F2942]/8">
+                    {([
+                      { id: 'daily', label: 'يومي' },
+                      { id: 'weekly', label: 'أسبوعي' },
+                      { id: 'monthly', label: 'شهري' },
+                      { id: 'yearly', label: 'سنوي' },
+                    ] as const).map((p) => (
+                      <button
+                        key={p.id}
+                        type="button"
+                        onClick={() => setReportPeriod(p.id)}
+                        className={`rounded-lg px-3.5 py-1.5 text-xs sm:text-sm font-bold transition-colors cursor-pointer ${
+                          reportPeriod === p.id
+                            ? 'bg-white text-[#0D9488] shadow-sm'
+                            : 'text-[#4A6580]'
+                        }`}
+                      >
+                        {p.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Report KPIs */}
+                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 text-center">
+                  <div className="rounded-2xl bg-[#F0F9FF] p-4">
+                    <p className="text-[11px] font-bold text-[#0369A1]">إجمالي الحالات</p>
+                    <p className="font-display text-2xl font-extrabold text-[#0F2942] tabular-nums mt-1">
+                      {summaryReport.totalBookings}
+                    </p>
+                  </div>
+                  <div className="rounded-2xl bg-[#F0FDF4] p-4">
+                    <p className="text-[11px] font-bold text-[#15803D]">تم الكشف</p>
+                    <p className="font-display text-2xl font-extrabold text-[#0F2942] tabular-nums mt-1">
+                      {summaryReport.completedCount}
+                    </p>
+                  </div>
+                  <div className="rounded-2xl bg-[#E6F7F5] p-4">
+                    <p className="text-[11px] font-bold text-[#0F766E]">انتظار + كشف</p>
+                    <p className="font-display text-2xl font-extrabold text-[#0F2942] tabular-nums mt-1">
+                      {summaryReport.waitingCount + summaryReport.inRoomCount}
+                    </p>
+                  </div>
+                  <div className="rounded-2xl bg-[#FEF2F2] p-4">
+                    <p className="text-[11px] font-bold text-[#B91C1C]">ملغي</p>
+                    <p className="font-display text-2xl font-extrabold text-[#0F2942] tabular-nums mt-1">
+                      {summaryReport.cancelledCount}
+                    </p>
+                  </div>
+                  <div className="rounded-2xl bg-[#ECFDF5] p-4">
+                    <p className="text-[11px] font-bold text-[#047857]">دخل مؤكد / مكتمل</p>
+                    <p className="font-display text-xl font-extrabold text-[#065F46] tabular-nums mt-1">
+                      {summaryReport.paidRevenueEgp} ج.م
+                    </p>
+                  </div>
+                  <div className="rounded-2xl bg-[#FFFBEB] p-4">
+                    <p className="text-[11px] font-bold text-[#B45309]">الإجمالي المتوقع</p>
+                    <p className="font-display text-xl font-extrabold text-[#92400E] tabular-nums mt-1">
+                      {summaryReport.expectedRevenueEgp} ج.م
+                    </p>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+                  {/* Payment Method Breakdown */}
+                  <div className="rounded-2xl bg-[#FBFDFF] border border-[#0F2942]/10 p-5 space-y-3">
+                    <p className="font-display text-base font-bold text-[#0F2942]">
+                      توزيع طرق الدفع في هذه الفترة
+                    </p>
+                    {(['clinic', 'vodafone_cash', 'instapay'] as PaymentMethod[]).map((pm) => {
+                      const info = summaryReport.byPaymentMethod[pm];
+                      return (
+                        <div
+                          key={pm}
+                          className="flex items-center justify-between rounded-xl bg-white border border-[#0F2942]/8 px-4 py-3 text-sm tabular-nums"
+                        >
+                          <span className="font-bold text-[#0F2942]">
+                            {PAYMENT_METHOD_LABEL[pm]}
+                          </span>
+                          <span className="text-xs font-bold text-[#4A6580]">
+                            {info.count} حالة ·{' '}
+                            <strong className="text-[#0D9488]">{info.totalEgp} ج.م</strong>
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  {/* Top Services Bar Breakdown */}
+                  <div className="rounded-2xl bg-[#FBFDFF] border border-[#0F2942]/10 p-5 space-y-3">
+                    <p className="font-display text-base font-bold text-[#0F2942]">
+                      أكثر الخدمات طلبًا
+                    </p>
+                    {summaryReport.topServices.length === 0 ? (
+                      <p className="text-sm text-[#4A6580]">لا توجد حالات مسجلة في هذه الفترة.</p>
+                    ) : (
+                      <div className="space-y-3">
+                        {summaryReport.topServices.map((srv) => {
+                          const pct = Math.max(10, Math.round((srv.count / maxServiceCount) * 100));
+                          return (
+                            <div key={srv.serviceId} className="space-y-1">
+                              <div className="flex items-center justify-between text-xs font-bold tabular-nums">
+                                <span className="text-[#0F2942]">{srv.title}</span>
+                                <span className="text-[#4A6580]">
+                                  {srv.count} حالة · {srv.totalEgp} ج.م
+                                </span>
+                              </div>
+                              <div className="h-2.5 w-full rounded-full bg-[#E6F7F5] overflow-hidden">
+                                <div
+                                  className="h-full rounded-full bg-[#0D9488] transition-all duration-300"
+                                  style={{ width: `${pct}%` }}
+                                />
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* Tab 3: Pricing Visibility, Service Fees & Payment Accounts */}
             {tab === 'pricing' && (
               <div className="space-y-5">
                 {/* Show/Hide Prices Switch */}
@@ -553,7 +830,8 @@ export function ReceptionDashboardModal({
                     <div>
                       <p className="font-bold text-[#0F2942]">عرض أسعار الكشف للمرضى على الموقع</p>
                       <p className="text-xs text-[#4A6580] mt-0.5">
-                        عند الإخفاء، تختفي الأسعار من قسم الخدمات ونافذة الحجز ورسالة الواتساب مع بقائها ظاهرة لك في لوحة الطبيب.
+                        عند الإخفاء، تختفي الأسعار من قسم الخدمات ونافذة الحجز ورسالة الواتساب مع
+                        بقائها ظاهرة لك في لوحة الطبيب.
                       </p>
                     </div>
                   </div>
@@ -573,32 +851,71 @@ export function ReceptionDashboardModal({
                 </div>
 
                 {/* Per-Service Fee Editor */}
-                <div className="rounded-2xl bg-white border border-[#0F2942]/10 p-5 space-y-3">
-                  <p className="font-display text-base font-bold text-[#0F2942]">
-                    تعديل تسعيرة الخدمات (جنيه مصري)
-                  </p>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    {SERVICES.map((srv) => (
-                      <div
-                        key={srv.id}
-                        className="flex items-center justify-between gap-3 rounded-xl bg-[#FBFDFF] border border-[#0F2942]/8 px-3.5 py-2.5"
+                <div className="rounded-2xl bg-white border border-[#0F2942]/10 p-5 space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <p className="font-display text-base font-bold text-[#0F2942]">
+                      تعديل أو رفع تسعيرة الخدمات (جنيه مصري)
+                    </p>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => handleRaiseAllFees(50)}
+                        className="rounded-full bg-[#E6F7F5] px-3.5 py-1.5 text-xs font-bold text-[#0F766E] hover:bg-[#CCFBF1] cursor-pointer"
                       >
-                        <span className="text-xs sm:text-sm font-bold text-[#0F2942]">
-                          {srv.title}
-                        </span>
-                        <div className="flex items-center gap-1.5 shrink-0">
-                          <input
-                            type="number"
-                            min={0}
-                            step={10}
-                            value={getServiceFee(srv.id, settings)}
-                            onChange={(e) => handleFeeChange(srv.id, e.target.value)}
-                            className="w-20 rounded-lg border border-[#0F2942]/15 bg-white px-2 py-1.5 text-center text-sm font-bold tabular-nums focus:border-[#0D9488] focus:outline-none"
-                          />
-                          <span className="text-xs text-[#4A6580]">ج.م</span>
+                        رفع كل الأسعار +50 ج.م
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleRaiseAllFees(-50)}
+                        className="rounded-full bg-[#F1F5F9] px-3.5 py-1.5 text-xs font-bold text-[#4A6580] hover:bg-[#E2E8F0] cursor-pointer"
+                      >
+                        خفض الكل -50 ج.م
+                      </button>
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    {SERVICES.map((srv) => {
+                      const fee = getServiceFee(srv.id, settings);
+                      return (
+                        <div
+                          key={srv.id}
+                          className="flex items-center justify-between gap-2 rounded-xl bg-[#FBFDFF] border border-[#0F2942]/8 px-3.5 py-2.5"
+                        >
+                          <span className="text-xs sm:text-sm font-bold text-[#0F2942]">
+                            {srv.title}
+                          </span>
+                          <div className="flex items-center gap-1 shrink-0">
+                            <button
+                              type="button"
+                              aria-label="خفض السعر 10 جنيه"
+                              onClick={() => handleFeeChange(srv.id, fee - 10)}
+                              className="flex h-7 w-7 items-center justify-center rounded-lg border border-[#0F2942]/12 bg-white text-[#4A6580] hover:border-[#0D9488] cursor-pointer"
+                            >
+                              <Minus className="h-3.5 w-3.5" />
+                            </button>
+                            <input
+                              type="number"
+                              min={0}
+                              step={10}
+                              value={fee}
+                              onChange={(e) =>
+                                handleFeeChange(srv.id, Number(e.target.value) || 0)
+                              }
+                              className="w-16 rounded-lg border border-[#0F2942]/15 bg-white px-1.5 py-1 text-center text-sm font-bold tabular-nums focus:border-[#0D9488] focus:outline-none"
+                            />
+                            <button
+                              type="button"
+                              aria-label="رفع السعر 10 جنيه"
+                              onClick={() => handleFeeChange(srv.id, fee + 10)}
+                              className="flex h-7 w-7 items-center justify-center rounded-lg border border-[#0F2942]/12 bg-white text-[#0D9488] hover:border-[#0D9488] cursor-pointer"
+                            >
+                              <Plus className="h-3.5 w-3.5" />
+                            </button>
+                            <span className="text-xs text-[#4A6580] mr-0.5">ج.م</span>
+                          </div>
                         </div>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 </div>
 
@@ -610,7 +927,8 @@ export function ReceptionDashboardModal({
                         تفعيل الدفع المقدم الاختياري (فودافون كاش / إنستاباي)
                       </p>
                       <p className="text-xs text-[#4A6580] mt-0.5">
-                        يتيح للعميل اختيار «الدفع في العيادة» أو «الدفع مقدمًا» مع عرض بيانات التحويل.
+                        يتيح للعميل اختيار «الدفع في العيادة» أو «الدفع مقدمًا» مع رفع صورة إثبات
+                        الدفع لتُسجل على الشيت.
                       </p>
                     </div>
                     <button
@@ -673,7 +991,7 @@ export function ReceptionDashboardModal({
               </div>
             )}
 
-            {/* Tab 3: Clinic Announcements */}
+            {/* Tab 4: Clinic Announcements */}
             {tab === 'updates' && (
               <div className="space-y-5">
                 <form
@@ -744,7 +1062,7 @@ export function ReceptionDashboardModal({
               </div>
             )}
 
-            {/* Tab 4: General Booking Settings */}
+            {/* Tab 5: General Booking Settings */}
             {tab === 'settings' && (
               <div className="space-y-5 rounded-2xl bg-[#F6FBFF] border border-[#0F2942]/10 p-5">
                 <div className="flex flex-wrap items-center justify-between gap-4">
@@ -795,6 +1113,54 @@ export function ReceptionDashboardModal({
           </div>
         )}
       </div>
+
+      {/* Payment Proof Receipt Preview Lightbox */}
+      {previewProof && (
+        <div
+          className="fixed inset-0 z-[60] flex items-center justify-center bg-black/70 p-4"
+          onClick={() => setPreviewProof(null)}
+        >
+          <div
+            className="relative max-w-md w-full rounded-3xl bg-white p-5 space-y-4 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between">
+              <p className="font-display text-lg font-bold text-[#0F2942]">
+                إثبات دفع: {previewProof.childName}
+              </p>
+              <button
+                type="button"
+                onClick={() => setPreviewProof(null)}
+                className="flex h-8 w-8 items-center justify-center rounded-full bg-[#F6FBFF] text-[#0F2942] cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            {previewProof.isExternal ? (
+              <div className="rounded-2xl bg-[#F0F9FF] border border-[#0284C7]/20 p-5 text-center space-y-3">
+                <p className="text-sm text-[#0F2942]">
+                  تم حفظ صورة الإيصال على Google Drive ورابطها مسجّل داخل شيت «تسجيل الكشف».
+                </p>
+                <a
+                  href={previewProof.url}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-2 rounded-full bg-[#0284C7] px-5 py-2.5 text-sm font-bold text-white hover:bg-[#0369A1]"
+                >
+                  <ExternalLink className="h-4 w-4" />
+                  <span>فتح صورة الإيصال</span>
+                </a>
+              </div>
+            ) : (
+              <img
+                src={previewProof.url}
+                alt={`إيصال دفع ${previewProof.childName}`}
+                className="w-full max-h-[65vh] object-contain rounded-2xl border border-[#0F2942]/10 bg-[#F8FAFC]"
+              />
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 }

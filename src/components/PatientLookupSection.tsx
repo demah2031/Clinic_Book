@@ -234,16 +234,29 @@ export function PatientLookupSection({
                   const isNotifOn =
                     notifPrefs.enabled &&
                     normalizeEgyptianPhone(notifPrefs.phone) === normalizeEgyptianPhone(entry.phone);
-                  const aheadCount =
-                    inRoomEntry && entry.queueNumber > inRoomEntry.queueNumber
-                      ? entry.queueNumber - inRoomEntry.queueNumber
-                      : 0;
+                  const aheadCount = entry.patientsAhead;
 
                   return (
                     <div
                       key={entry.id}
                       className="rounded-3xl border border-[#0F2942]/10 bg-[#FBFDFF] p-6 space-y-5"
                     >
+                      {(entry.isAlmostTurn || entry.status === 'in_room') && (
+                        <div
+                          className={`flex flex-wrap items-center justify-between gap-2 rounded-2xl px-4 py-3 text-sm font-bold ${
+                            entry.status === 'in_room'
+                              ? 'bg-[#E6F7F5] text-[#0F766E] border border-[#0D9488]/30'
+                              : 'bg-[#FFF1E8] text-[#C2410C] border border-[#F97316]/30'
+                          }`}
+                        >
+                          <span>{entry.turnAlertLabel}</span>
+                          {entry.status !== 'in_room' && (
+                            <span className="text-xs tabular-nums">
+                              الوقت المتوقع المحدّث: {formatTimeArabic(entry.estimatedEnterTime)}
+                            </span>
+                          )}
+                        </div>
+                      )}
                       <div className="flex flex-col md:flex-row md:items-start justify-between gap-4 pb-5 border-b border-[#0F2942]/8">
                         <div className="flex items-start gap-4">
                           <div className="flex h-14 w-14 shrink-0 flex-col items-center justify-center rounded-2xl bg-[#E6F7F5] text-[#0D9488]">
@@ -285,16 +298,18 @@ export function PatientLookupSection({
                         </div>
 
                         <div className="flex flex-wrap items-center gap-3 text-sm tabular-nums">
-                          <div className="rounded-xl bg-[#F0F9F8] px-3.5 py-2">
-                            <p className="text-[11px] text-[#4A6580]">موعد الكشف</p>
-                            <p className="font-bold text-[#0F2942]">
-                              {formatTimeArabic(entry.appointmentTime)}
+                          <div className="rounded-xl bg-[#E6F7F5] px-3.5 py-2">
+                            <p className="text-[11px] text-[#0F766E]">الوقت المتوقع الآن</p>
+                            <p className="font-extrabold text-[#0F2942]">
+                              {entry.status === 'in_room'
+                                ? 'الآن'
+                                : formatTimeArabic(entry.estimatedEnterTime)}
                             </p>
                           </div>
-                          <div className="rounded-xl bg-[#FFF1E8] px-3.5 py-2">
-                            <p className="text-[11px] text-[#C2410C]">التذكير الصوتي</p>
-                            <p className="font-bold text-[#9A3412]">
-                              {formatTimeArabic(entry.reminderCallTime)}
+                          <div className="rounded-xl bg-[#F0F9F8] px-3.5 py-2">
+                            <p className="text-[11px] text-[#4A6580]">الموعد الأصلي</p>
+                            <p className="font-bold text-[#0F2942]">
+                              {formatTimeArabic(entry.appointmentTime)}
                             </p>
                           </div>
                           <div className="rounded-xl bg-[#EAF4FF] px-3.5 py-2">

@@ -3,14 +3,17 @@ import {
   CheckCircle2,
   Copy,
   Check,
+  ImagePlus,
   MessageCircle,
   PhoneCall,
+  Trash2,
   Wallet,
   X,
 } from 'lucide-react';
 import {
   buildWhatsappMessage,
   buildWhatsappUrl,
+  compressReceiptImage,
   formatTimeArabic,
   getBookedSlotsForDate,
   getNextOpenDateIso,
@@ -39,7 +42,8 @@ interface BookingModalProps {
   settings: ClinicSettings;
   onClose: () => void;
   onCreateBooking: (
-    booking: Omit<Booking, 'id' | 'bookedAt' | 'status' | 'postponeCount'>
+    booking: Omit<Booking, 'id' | 'bookedAt' | 'status' | 'postponeCount'>,
+    proof?: { base64: string; mimeType: string; fileName: string }
   ) => QueueEntry;
   onSimulateCallFor: (
     childName: string,
@@ -72,6 +76,13 @@ export function BookingModal({
     'vodafone_cash'
   );
   const [paymentRef, setPaymentRef] = useState('');
+  const [receiptProof, setReceiptProof] = useState<{
+    dataUrl: string;
+    base64: string;
+    mimeType: string;
+    fileName: string;
+  } | null>(null);
+  const [receiptError, setReceiptError] = useState<string | null>(null);
   const [copiedAccount, setCopiedAccount] = useState<'vodafone_cash' | 'instapay' | null>(null);
   const [notes, setNotes] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -107,6 +118,7 @@ export function BookingModal({
     setConfirmedEntry(null);
     setCopied(false);
     setCopiedAccount(null);
+    setReceiptError(null);
     setDate(getNextOpenDateIso());
     if (initialServiceId) {
       setServiceId(initialServiceId);
@@ -206,28 +218,50 @@ export function BookingModal({
       settings.paymentEnabled && paymentChoice === 'prepaid' ? prepaidChannel : 'clinic';
     const effectiveFee = getServiceFee(selectedService.id, settings);
 
-    const entry = onCreateBooking({
-      childName: childName.trim(),
-      childAge: childAge.trim() || 'غير محدد',
-      parentName: parentName.trim(),
-      phone: cleanPhone,
-      serviceId: selectedService.id,
-      serviceTitle: selectedService.title,
-      date,
-      appointmentTime,
-      priority,
-      notes: notes.trim() || undefined,
-      feeEgp: effectiveFee,
-      paymentMethod: resolvedPaymentMethod,
-      paymentStatus:
-        resolvedPaymentMethod === 'clinic' ? 'unpaid_clinic' : 'pending_verification',
-      paymentRef:
-        resolvedPaymentMethod !== 'clinic' && paymentRef.trim()
-          ? paymentRef.trim().slice(0, 40)
-          : undefined,
-    });
+    const entry = onCreateBooking(
+      {
+        childName: childName.trim(),
+        childAge: childAge.trim() || 'غير محدد',
+        parentName: parentName.trim(),
+        phone: cleanPhone,
+        serviceId: selectedService.id,
+        serviceTitle: selectedService.title,
+        date,
+        appointmentTime,
+        priority,
+        notes: notes.trim() || undefined,
+        feeEgp: effectiveFee,
+        paymentMethod: resolvedPaymentMethod,
+        paymentStatus:
+          resolvedPaymentMethod === 'clinic' ? 'unpaid_clinic' : 'pending_verification',
+        paymentRef:
+          resolvedPaymentMethod !== 'clinic' && paymentRef.trim()
+            ? paymentRef.trim().slice(0, 40)
+            : undefined,
+        paymentProofDataUrl:
+          resolvedPaymentMethod !== 'clinic' ? receiptProof?.dataUrl : undefined,
+      },
+      resolvedPaymentMethod !== 'clinic' && receiptProof
+        ? {
+            base64: receiptProof.base64,
+            mimeType: receiptProof.mimeType,
+            fileName: receiptProof.fileName,
+          }
+        : undefined
+    );
 
     setConfirmedEntry(entry);
+  };
+
+  const handleReceiptUpload = async (file: File | undefined) => {
+    if (!file) return;
+    setReceiptError(null);
+    try {
+      const compressed = await compressReceiptImage(file);
+      setReceiptProof(compressed);
+    } catch (err) {
+      setReceiptError(err instanceof Error ? err.message : 'تعذر رفع الصورة.');
+    }
   };
 
   const handleCopyAccount = async (channel: 'vodafone_cash' | 'instapay', value: string) => {
@@ -259,6 +293,8 @@ export function BookingModal({
     setPriority('standard');
     setPaymentChoice('clinic');
     setPaymentRef('');
+    setReceiptProof(null);
+    setReceiptError(null);
     setCopiedAccount(null);
     setConfirmedEntry(null);
     onClose();
@@ -640,9 +676,60 @@ export function BookingModal({
                       />
                     </div>
 
+                    {/* Receipt Image Proof Upload */}
+                    <div className="space-y-2">
+                      <label className="block text-xs font-bold text-[#4A6580]">
+                        إثبات الدفع (صورة إيصال التحويل / لقطة الشاشة — تُحفظ في الشيت)
+                      </label>
+                      {receiptProof ? (
+                        <div className="flex items-center justify-between gap-3 rounded-xl border border-[#16A34A]/25 bg-[#F0FDF4] p-2.5">
+                          <div className="flex items-center gap-3 min-w-0">
+                            <img
+                              src={receiptProof.dataUrl}
+                              alt="معاينة إيصال التحويل"
+                              className="h-12 w-12 rounded-lg object-cover border border-black/10 shrink-0"
+                            />
+                            <div className="min-w-0">
+                              <p className="truncate text-xs font-bold text-[#15803D]">
+                                تم إرفاق صورة الإيصال
+                              </p>
+                              <p className="truncate text-[11px] text-[#4A6580]">
+                                {receiptProof.fileName}
+                              </p>
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => setReceiptProof(null)}
+                            aria-label="حذف صورة الإيصال"
+                            className="rounded-lg p-2 text-[#DC2626] hover:bg-[#FEF2F2] cursor-pointer"
+                          >
+                            <Trash2 className="h-4 w-4" />
+                          </button>
+                        </div>
+                      ) : (
+                        <label className="flex cursor-pointer items-center justify-center gap-2 rounded-xl border-2 border-dashed border-[#0D9488]/30 bg-white px-4 py-3 text-xs font-bold text-[#0F766E] hover:bg-[#F0FDFA] transition-colors">
+                          <ImagePlus className="h-4 w-4 shrink-0" />
+                          <span>ارفع صورة إيصال التحويل (JPG / PNG / WebP)</span>
+                          <input
+                            type="file"
+                            accept="image/jpeg,image/png,image/webp"
+                            onChange={(e) => {
+                              handleReceiptUpload(e.target.files?.[0]);
+                              e.target.value = '';
+                            }}
+                            className="hidden"
+                          />
+                        </label>
+                      )}
+                      {receiptError && (
+                        <p className="text-[11px] font-bold text-[#DC2626]">{receiptError}</p>
+                      )}
+                    </div>
+
                     <p className="text-[11px] text-[#4A6580] leading-relaxed">
                       {settings.showPrices
-                        ? `يُراجع الدفع فور إرسال صورة إيصال التحويل مع رسالة الواتساب.`
+                        ? `يُراجع الدفع داخل لوحة الطبيب ويُحفظ رابط الإيصال تلقائيًا في شيت «تسجيل الكشف».`
                         : `يتم تأكيد قيمة الكشف مع الاستقبال عبر الواتساب قبل التحويل.`}
                     </p>
                   </div>

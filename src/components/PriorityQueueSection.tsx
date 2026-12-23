@@ -5,6 +5,7 @@ import {
   Lock,
   MessageCircle,
   PlusCircle,
+  RefreshCw,
   UserCheck,
 } from 'lucide-react';
 import { formatTimeArabic, PRIORITY_META } from '../data/clinicData';
@@ -14,6 +15,8 @@ import { FloatingCloudSvg, WaveDividerGentle } from './PlayfulShapes';
 interface PriorityQueueSectionProps {
   queue: QueueEntry[];
   bookingOpen: boolean;
+  isRefreshing?: boolean;
+  onRefresh?: () => void;
   onOpenBooking: () => void;
   onQuickLookup: (phone: string) => void;
   onOpenDashboard: () => void;
@@ -22,6 +25,8 @@ interface PriorityQueueSectionProps {
 export function PriorityQueueSection({
   queue,
   bookingOpen,
+  isRefreshing = false,
+  onRefresh,
   onOpenBooking,
   onQuickLookup,
   onOpenDashboard,
@@ -153,17 +158,30 @@ export function PriorityQueueSection({
                 قائمة الأولوية الحالية لليوم
               </h3>
               <p className="mt-1 text-sm text-[#4A6580]">
-                تتحدث تلقائيًا عند إضافة حجز جديد أو استدعاء دور أو تأجيل أو إلغاء موعد
+                الأوقات المتوقعة تتغير تلقائيًا كلما ضغط الطبيب على المريض التالي داخل العيادة
               </p>
             </div>
-            <button
-              type="button"
-              onClick={onOpenBooking}
-              className="inline-flex items-center justify-center gap-2 rounded-full bg-[#0D9488] px-5 py-2.5 text-sm font-bold text-white shadow-sm transition-all duration-200 hover:bg-[#0F766E] hover:-translate-y-0.5 whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              <PlusCircle className="h-4 w-4 shrink-0" />
-              <span>أضف حجزًا وشاهد الترتيب</span>
-            </button>
+            <div className="flex items-center gap-2 shrink-0 flex-wrap">
+              {onRefresh && (
+                <button
+                  type="button"
+                  onClick={onRefresh}
+                  disabled={isRefreshing}
+                  className="inline-flex items-center justify-center gap-1.5 rounded-full border border-[#0F2942]/15 bg-white px-4 py-2.5 text-sm font-bold text-[#0F2942] transition-colors hover:border-[#0D9488] hover:text-[#0D9488] disabled:opacity-60 whitespace-nowrap cursor-pointer"
+                >
+                  <RefreshCw className={`h-4 w-4 shrink-0 ${isRefreshing ? 'animate-spin' : ''}`} />
+                  <span>تحديث</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={onOpenBooking}
+                className="inline-flex items-center justify-center gap-2 rounded-full bg-[#0D9488] px-5 py-2.5 text-sm font-bold text-white shadow-sm transition-all duration-200 hover:bg-[#0F766E] hover:-translate-y-0.5 whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <PlusCircle className="h-4 w-4 shrink-0" />
+                <span>أضف حجزًا وشاهد الترتيب</span>
+              </button>
+            </div>
           </div>
 
           {todayQueue.length === 0 ? (
@@ -183,9 +201,9 @@ export function PriorityQueueSection({
                     <th className="py-3.5 px-6 whitespace-nowrap">رقم الدور</th>
                     <th className="py-3.5 px-4 whitespace-nowrap">اسم الطفل</th>
                     <th className="py-3.5 px-4 whitespace-nowrap">الخدمة</th>
-                    <th className="py-3.5 px-4 whitespace-nowrap">الأولوية / الحالة</th>
-                    <th className="py-3.5 px-4 whitespace-nowrap">موعد الكشف</th>
-                    <th className="py-3.5 px-4 whitespace-nowrap">التذكير الصوتي</th>
+                    <th className="py-3.5 px-4 whitespace-nowrap">الأولوية / التنبيه</th>
+                    <th className="py-3.5 px-4 whitespace-nowrap">الوقت المتوقع الآن</th>
+                    <th className="py-3.5 px-4 whitespace-nowrap">الموعد الأصلي</th>
                     <th className="py-3.5 px-6 whitespace-nowrap">إدارة</th>
                   </tr>
                 </thead>
@@ -223,20 +241,28 @@ export function PriorityQueueSection({
                           >
                             {pMeta.label}
                           </span>
-                          {isInside && (
-                            <span className="text-xs font-bold text-[#0F766E] mr-1.5">
-                              · داخل الكشف الآن
+                          {isInside ? (
+                            <span className="block text-[11px] font-bold text-[#0F766E] mt-0.5">
+                              داخل الكشف الآن
+                            </span>
+                          ) : (
+                            <span
+                              className={`block text-[11px] font-bold mt-0.5 tabular-nums ${
+                                item.isAlmostTurn ? 'text-[#EA580C]' : 'text-[#4A6580]'
+                              }`}
+                            >
+                              {item.turnAlertLabel}
                             </span>
                           )}
                           {item.status === 'postponed' && (
-                            <span className="text-xs text-[#D97706] mr-1.5">· مؤجل</span>
+                            <span className="text-[11px] text-[#D97706]">مؤجل</span>
                           )}
                         </td>
-                        <td className="py-4 px-4 font-bold text-[#0F2942] tabular-nums whitespace-nowrap">
-                          {formatTimeArabic(item.appointmentTime)}
+                        <td className="py-4 px-4 font-extrabold text-[#0D9488] tabular-nums whitespace-nowrap">
+                          {isInside ? 'الآن' : formatTimeArabic(item.estimatedEnterTime)}
                         </td>
                         <td className="py-4 px-4 text-[#4A6580] tabular-nums whitespace-nowrap">
-                          {formatTimeArabic(item.reminderCallTime)}
+                          {formatTimeArabic(item.appointmentTime)}
                         </td>
                         <td className="py-4 px-6">
                           <button

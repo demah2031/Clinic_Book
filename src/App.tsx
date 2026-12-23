@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BookingModal } from './components/BookingModal';
 import { ClinicUpdatesSection } from './components/ClinicUpdatesSection';
 import { Footer } from './components/Footer';
@@ -116,6 +116,20 @@ export default function App() {
   const [dashboardOpen, setDashboardOpen] = useState(false);
   const [selectedServiceId, setSelectedServiceId] = useState<string | null>(null);
   const [lookupPhone, setLookupPhone] = useState('');
+  const [lastQueueNotice, setLastQueueNotice] = useState<string | null>(null);
+  const [queueClockNow, setQueueClockNow] = useState<number>(() => Date.now());
+  const [isRefreshing, setIsRefreshing] = useState(false);
+  const lastAlertKeyRef = useRef<string>('');
+  const inFlightMutationsRef = useRef(0);
+  const lastMutationAtRef = useRef(0);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   // Custom voice reminder audio file (stored in IndexedDB across refreshes)
   const [audioUrl, setAudioUrl] = useState<string | null>(null);
@@ -166,29 +180,90 @@ export default function App() {
     saveNotificationPrefs(notifPrefs);
   }, [notifPrefs]);
 
+  const syncFromGas = useCallback(async (options?: { force?: boolean }) => {
+    if (!isGasConfigured()) return;
+    if (!options?.force) {
+      if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+      if (inFlightMutationsRef.current > 0) return;
+      if (Date.now() - lastMutationAtRef.current < 4000) return;
+    }
+    if (options?.force && mountedRef.current) setIsRefreshing(true);
+    try {
+      const res = await fetchAllFromGas();
+      if (!mountedRef.current || !res) return;
+      if (!options?.force && inFlightMutationsRef.current > 0) return;
+      if (res.bookings.length > 0) setBookings(res.bookings);
+      if (res.settings) {
+        setSettings((prev) => ({
+          ...prev,
+          ...res.settings,
+          serviceFees: {
+            ...prev.serviceFees,
+            ...(res.settings?.serviceFees || {}),
+          },
+        }));
+      }
+      setQueueClockNow(Date.now());
+    } catch {
+      // Keep current state when offline or unreachable
+    } finally {
+      if (options?.force && mountedRef.current) setIsRefreshing(false);
+    }
+  }, []);
+
+  const runGasMutation = useCallback(
+    (promise: Promise<{ bookings?: Booking[] }>) => {
+      inFlightMutationsRef.current += 1;
+      promise
+        .then((res) => {
+          if (mountedRef.current && res.bookings && Array.isArray(res.bookings)) {
+            setBookings(res.bookings);
+          }
+        })
+        .catch(() => {})
+        .finally(() => {
+          inFlightMutationsRef.current = Math.max(0, inFlightMutationsRef.current - 1);
+          lastMutationAtRef.current = Date.now();
+        });
+    },
+    []
+  );
+
+  // Initial fetch + periodic live sync every 20s + refresh when returning to tab/app
   useEffect(() => {
     if (!isGasConfigured()) return;
-    let active = true;
-    fetchAllFromGas()
-      .then((res) => {
-        if (!active || !res) return;
-        if (res.bookings.length > 0) setBookings(res.bookings);
-        if (res.settings) {
-          setSettings((prev) => ({
-            ...prev,
-            ...res.settings,
-            serviceFees: {
-              ...prev.serviceFees,
-              ...(res.settings?.serviceFees || {}),
-            },
-          }));
-        }
-      })
-      .catch(() => {});
-    return () => {
-      active = false;
+    syncFromGas({ force: true });
+
+    const intervalId = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        syncFromGas();
+      }
+    }, 20 * 1000);
+
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') syncFromGas();
     };
-  }, []);
+    const handleFocus = () => syncFromGas();
+    const handleOnline = () => syncFromGas({ force: true });
+
+    document.addEventListener('visibilitychange', handleVisibility);
+    window.addEventListener('focus', handleFocus);
+    window.addEventListener('online', handleOnline);
+
+    return () => {
+      window.clearInterval(intervalId);
+      document.removeEventListener('visibilitychange', handleVisibility);
+      window.removeEventListener('focus', handleFocus);
+      window.removeEventListener('online', handleOnline);
+    };
+  }, [syncFromGas]);
+
+  // Refresh latest bookings whenever the doctor opens the dashboard
+  useEffect(() => {
+    if (dashboardOpen && isGasConfigured()) {
+      syncFromGas({ force: true });
+    }
+  }, [dashboardOpen, syncFromGas]);
 
   useEffect(() => {
     let active = true;
@@ -205,7 +280,33 @@ export default function App() {
     };
   }, []);
 
-  const priorityQueue = useMemo(() => computePriorityQueue(bookings), [bookings]);
+  // Keep dynamic queue ETAs fresh every minute
+  useEffect(() => {
+    const id = window.setInterval(() => setQueueClockNow(Date.now()), 60 * 1000);
+    return () => window.clearInterval(id);
+  }, []);
+
+  const priorityQueue = useMemo(
+    () => computePriorityQueue(bookings, queueClockNow),
+    [bookings, queueClockNow]
+  );
+
+  // Instant turn alert when the doctor advances the queue and tracked patient is <= 2 away
+  useEffect(() => {
+    if (!notifPrefs.enabled || !notifPrefs.phone) return;
+    const targetPhone = normalizeEgyptianPhone(notifPrefs.phone);
+    const match = priorityQueue.find(
+      (q) => normalizeEgyptianPhone(q.phone) === targetPhone
+    );
+    if (!match || !match.isAlmostTurn) return;
+    const key = `${match.id}-${match.patientsAhead}-${match.estimatedEnterTime}`;
+    if (lastAlertKeyRef.current === key) return;
+    lastAlertKeyRef.current = key;
+    showClinicNotification(
+      `تنبيه دورك — ${match.childName}`,
+      `${match.turnAlertLabel} · الوقت المتوقع المحدّث الآن: ${match.estimatedEnterTime}`
+    );
+  }, [priorityQueue, notifPrefs]);
 
   // Periodic mobile/browser booking notification loop (every 15 / 30 / 60 min)
   useEffect(() => {
@@ -234,7 +335,8 @@ export default function App() {
   };
 
   const handleCreateBooking = (
-    payload: Omit<Booking, 'id' | 'bookedAt' | 'status' | 'postponeCount'>
+    payload: Omit<Booking, 'id' | 'bookedAt' | 'status' | 'postponeCount'>,
+    proof?: { base64: string; mimeType: string; fileName: string }
   ): QueueEntry => {
     const newBooking: Booking = {
       ...payload,
@@ -249,20 +351,21 @@ export default function App() {
     playSoftReceptionChime();
 
     if (isGasConfigured()) {
-      createBookingInGas(payload)
-        .then((res) => {
-          if (res.bookings && Array.isArray(res.bookings)) setBookings(res.bookings);
-        })
-        .catch(() => {});
+      runGasMutation(createBookingInGas(payload, proof));
     }
 
-    const updatedQueue = computePriorityQueue(nextList);
+    const updatedQueue = computePriorityQueue(nextList, Date.now());
     return (
       updatedQueue.find((q) => q.id === newBooking.id) || {
         ...newBooking,
         queueNumber: updatedQueue.length,
         reminderCallTime: shiftTime(newBooking.appointmentTime, -60),
         arriveByTime: shiftTime(newBooking.appointmentTime, -5),
+        patientsAhead: Math.max(0, updatedQueue.length - 1),
+        estimatedWaitMinutes: 20,
+        estimatedEnterTime: newBooking.appointmentTime,
+        isAlmostTurn: updatedQueue.length <= 3,
+        turnAlertLabel: `أمامك ${Math.max(0, updatedQueue.length - 1)} حالات`,
       }
     );
   };
@@ -281,11 +384,7 @@ export default function App() {
       )
     );
     if (isGasConfigured()) {
-      postponeBookingInGas(id, deltaMinutes)
-        .then((res) => {
-          if (res.bookings && Array.isArray(res.bookings)) setBookings(res.bookings);
-        })
-        .catch(() => {});
+      runGasMutation(postponeBookingInGas(id, deltaMinutes));
     }
   };
 
@@ -294,18 +393,14 @@ export default function App() {
       prev.map((b) => (b.id === id ? { ...b, status: 'cancelled' } : b))
     );
     if (isGasConfigured()) {
-      cancelBookingInGas(id)
-        .then((res) => {
-          if (res.bookings && Array.isArray(res.bookings)) setBookings(res.bookings);
-        })
-        .catch(() => {});
+      runGasMutation(cancelBookingInGas(id));
     }
   };
 
   const handleUpdateSettings = (next: ClinicSettings) => {
     setSettings(next);
     if (isGasConfigured()) {
-      saveSettingsInGas(next).catch(() => {});
+      runGasMutation(saveSettingsInGas(next));
     }
   };
 
@@ -314,59 +409,91 @@ export default function App() {
       prev.map((b) => (b.id === id ? { ...b, paymentStatus: nextStatus } : b))
     );
     if (isGasConfigured()) {
-      updatePaymentInGas(id, nextStatus)
-        .then((res) => {
-          if (res.bookings && Array.isArray(res.bookings)) setBookings(res.bookings);
-        })
-        .catch(() => {});
+      runGasMutation(updatePaymentInGas(id, nextStatus));
     }
   };
 
+  const notifyQueueShift = (previousName: string | null, nextName: string | null, remainingWaiting: number) => {
+    const parts: string[] = [];
+    if (previousName) parts.push(`تم شطب «${previousName}» (تم الكشف والانصراف)`);
+    if (nextName) parts.push(`دخول «${nextName}» الآن`);
+    parts.push(`وتم تحديث أوقات ${remainingWaiting} منتظرين بالخارج وتنبيه الأقرب للدخول`);
+    setLastQueueNotice(parts.join(' · '));
+  };
+
   const handleMarkInRoom = (id: string) => {
-    setBookings((prev) =>
-      prev.map((b) => {
-        if (b.id === id) return { ...b, status: 'in_room' };
-        if (b.status === 'in_room') return { ...b, status: 'confirmed' };
-        return b;
-      })
-    );
+    const now = Date.now();
+    const prevInRoom = bookings.find((b) => b.status === 'in_room' && b.id !== id) || null;
+    const entering = bookings.find((b) => b.id === id) || null;
+
+    const nextList = bookings.map((b) => {
+      if (b.id === id) return { ...b, status: 'in_room' as const, enteredAt: now };
+      if (b.status === 'in_room') {
+        return { ...b, status: 'completed' as const, completedAt: now };
+      }
+      return b;
+    });
+    setBookings(nextList);
+    setQueueClockNow(now);
     playSoftReceptionChime();
+
+    const updatedQueue = computePriorityQueue(nextList, now);
+    const waitingLeft = updatedQueue.filter((q) => q.status !== 'in_room').length;
+    notifyQueueShift(prevInRoom?.childName ?? null, entering?.childName ?? null, waitingLeft);
+
     if (isGasConfigured()) {
-      updateBookingStatusInGas(id, 'in_room')
-        .then((res) => {
-          if (res.bookings && Array.isArray(res.bookings)) setBookings(res.bookings);
-        })
-        .catch(() => {});
+      runGasMutation(updateBookingStatusInGas(id, 'in_room'));
     }
   };
 
   const handleMarkCompleted = (id: string) => {
-    setBookings((prev) =>
-      prev.map((b) => (b.id === id ? { ...b, status: 'completed' } : b))
+    const now = Date.now();
+    const target = bookings.find((b) => b.id === id) || null;
+    const nextList = bookings.map((b) =>
+      b.id === id ? { ...b, status: 'completed' as const, completedAt: now } : b
     );
+    setBookings(nextList);
+    setQueueClockNow(now);
+    if (target) {
+      const updatedQueue = computePriorityQueue(nextList, now);
+      notifyQueueShift(target.childName, null, updatedQueue.filter((q) => q.status !== 'in_room').length);
+    }
     if (isGasConfigured()) {
-      updateBookingStatusInGas(id, 'completed')
-        .then((res) => {
-          if (res.bookings && Array.isArray(res.bookings)) setBookings(res.bookings);
-        })
-        .catch(() => {});
+      runGasMutation(updateBookingStatusInGas(id, 'completed'));
     }
   };
 
   const handleCallNext = () => {
-    const current = priorityQueue.find((q) => q.status === 'in_room');
-    const nextWaiting = priorityQueue.find((q) => q.status !== 'in_room');
-    setBookings((prev) =>
-      prev.map((b) => {
-        if (current && b.id === current.id) return { ...b, status: 'completed' };
-        if (nextWaiting && b.id === nextWaiting.id) return { ...b, status: 'in_room' };
-        return b;
-      })
-    );
+    const now = Date.now();
+    const current = priorityQueue.find((q) => q.status === 'in_room') || null;
+    const nextWaiting = priorityQueue.find((q) => q.status !== 'in_room') || null;
+
+    const nextList = bookings.map((b) => {
+      if (current && b.id === current.id) {
+        return { ...b, status: 'completed' as const, completedAt: now };
+      }
+      if (nextWaiting && b.id === nextWaiting.id) {
+        return { ...b, status: 'in_room' as const, enteredAt: now };
+      }
+      return b;
+    });
+    setBookings(nextList);
+    setQueueClockNow(now);
     playSoftReceptionChime();
+
+    const updatedQueue = computePriorityQueue(nextList, now);
+    notifyQueueShift(
+      current?.childName ?? null,
+      nextWaiting?.childName ?? null,
+      updatedQueue.filter((q) => q.status !== 'in_room').length
+    );
+
     if (isGasConfigured()) {
-      if (current) updateBookingStatusInGas(current.id, 'completed').catch(() => {});
-      if (nextWaiting) updateBookingStatusInGas(nextWaiting.id, 'in_room').catch(() => {});
+      if (nextWaiting) {
+        runGasMutation(updateBookingStatusInGas(nextWaiting.id, 'in_room'));
+      } else if (current) {
+        runGasMutation(updateBookingStatusInGas(current.id, 'completed'));
+      }
     }
   };
 
@@ -451,6 +578,8 @@ export default function App() {
         <PriorityQueueSection
           queue={priorityQueue}
           bookingOpen={settings.bookingOpen}
+          isRefreshing={isRefreshing}
+          onRefresh={isGasConfigured() ? () => syncFromGas({ force: true }) : undefined}
           onOpenBooking={() => handleOpenBooking()}
           onQuickLookup={(phone) => jumpToLookup(phone)}
           onOpenDashboard={() => setDashboardOpen(true)}
@@ -505,6 +634,7 @@ export default function App() {
         allBookings={bookings}
         settings={settings}
         announcements={announcements}
+        lastQueueNotice={lastQueueNotice}
         onUpdateSettings={handleUpdateSettings}
         onCallNext={handleCallNext}
         onMarkInRoom={handleMarkInRoom}

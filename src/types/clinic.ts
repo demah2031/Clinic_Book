@@ -39,12 +39,21 @@ export interface Booking {
   paymentMethod?: PaymentMethod;
   paymentStatus?: PaymentStatus;
   paymentRef?: string;
+  paymentProofUrl?: string; // Drive link stored in Google Sheets
+  paymentProofDataUrl?: string; // Local preview thumbnail (compressed JPEG)
+  enteredAt?: number; // When doctor tapped "دخول الكشف"
+  completedAt?: number; // When patient finished & was crossed off
 }
 
 export interface QueueEntry extends Booking {
   queueNumber: number;
   reminderCallTime: string; // HH:mm (1 hour before)
   arriveByTime: string; // HH:mm (5 minutes before)
+  patientsAhead: number;
+  estimatedWaitMinutes: number;
+  estimatedEnterTime: string; // HH:mm dynamic live estimate
+  isAlmostTurn: boolean;
+  turnAlertLabel: string;
 }
 
 export interface UploadedAudioMeta {

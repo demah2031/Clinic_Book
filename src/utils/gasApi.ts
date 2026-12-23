@@ -23,8 +23,9 @@ export async function fetchAllFromGas(): Promise<{
   settings?: Partial<ClinicSettings> | null;
 } | null> {
   if (!isGasConfigured()) return null;
-  const url = `${GAS_WEB_APP_URL}?action=all`;
-  const res = await fetch(url, { method: 'GET' });
+  const separator = GAS_WEB_APP_URL.includes('?') ? '&' : '?';
+  const url = `${GAS_WEB_APP_URL}${separator}action=all&_t=${Date.now()}`;
+  const res = await fetch(url, { method: 'GET', cache: 'no-store' });
   if (!res.ok) throw new Error('تعذر الاتصال بخادم Google Apps Script');
   const data = (await res.json()) as GasAllResponse;
   if (!data.ok || !Array.isArray(data.bookings) || !Array.isArray(data.queue)) {
@@ -49,9 +50,22 @@ async function postToGas(payload: Record<string, unknown>): Promise<GasAllRespon
 }
 
 export async function createBookingInGas(
-  booking: Omit<Booking, 'id' | 'bookedAt' | 'status' | 'postponeCount'>
+  booking: Omit<Booking, 'id' | 'bookedAt' | 'status' | 'postponeCount'>,
+  proof?: { base64: string; mimeType: string; fileName: string }
 ): Promise<GasAllResponse> {
-  return postToGas({ action: 'create', ...booking });
+  const { paymentProofDataUrl: _omitLocalPreview, ...cleanBooking } = booking;
+  void _omitLocalPreview;
+  return postToGas({
+    action: 'create',
+    ...cleanBooking,
+    ...(proof
+      ? {
+          paymentProofBase64: proof.base64,
+          paymentProofMime: proof.mimeType,
+          paymentProofName: proof.fileName,
+        }
+      : {}),
+  });
 }
 
 export async function postponeBookingInGas(

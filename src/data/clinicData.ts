@@ -510,6 +510,9 @@ export function exportBookingsToCsv(bookings: Booking[]): void {
     'طريقة الدفع',
     'حالة الدفع',
     'رقم مرجع التحويل',
+    'رابط إثبات الدفع',
+    'وقت الدخول',
+    'وقت الانتهاء',
     'عدد مرات التأجيل',
     'ملاحظات',
   ];
@@ -517,7 +520,7 @@ export function exportBookingsToCsv(bookings: Booking[]): void {
     const s = String(val ?? '').replace(/"/g, '""');
     return `"${s}"`;
   };
-  const formatRegistered = (ts: number) => {
+  const formatRegistered = (ts?: number) => {
     if (!ts) return '';
     const d = new Date(ts);
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(
@@ -542,6 +545,9 @@ export function exportBookingsToCsv(bookings: Booking[]): void {
     PAYMENT_METHOD_LABEL[b.paymentMethod || 'clinic'],
     PAYMENT_STATUS_LABEL[b.paymentStatus || 'unpaid_clinic'],
     b.paymentRef || '',
+    b.paymentProofUrl || (b.paymentProofDataUrl ? 'مرفق محليًا' : ''),
+    formatRegistered(b.enteredAt),
+    formatRegistered(b.completedAt),
     b.postponeCount ?? 0,
     b.notes || '',
   ]);
@@ -719,7 +725,11 @@ export function getBookedSlotsForDate(bookings: Booking[], date: string): Set<st
   return set;
 }
 
-export function computePriorityQueue(bookings: Booking[]): QueueEntry[] {
+export function getServiceDurationMinutes(serviceId: string): number {
+  return SERVICES.find((s) => s.id === serviceId)?.durationMinutes ?? 20;
+}
+
+export function computePriorityQueue(bookings: Booking[], nowMs = Date.now()): QueueEntry[] {
   const active = bookings
     .filter((b) => b.status !== 'cancelled' && b.status !== 'completed')
     .slice()
@@ -739,12 +749,227 @@ export function computePriorityQueue(bookings: Booking[]): QueueEntry[] {
       return a.bookedAt - b.bookedAt;
     });
 
-  return active.map((entry, idx) => ({
-    ...entry,
-    queueNumber: idx + 1,
-    reminderCallTime: shiftTime(entry.appointmentTime, -60),
-    arriveByTime: shiftTime(entry.appointmentTime, -5),
-  }));
+  const nowDate = new Date(nowMs);
+  const nowMinutes = nowDate.getHours() * 60 + nowDate.getMinutes();
+  const todayIso = getTodayIso();
+
+  // Dynamic cumulative wait tracker per date
+  const cumulativeByDate: Record<string, { baseMinutes: number; aheadCount: number }> = {};
+
+  return active.map((entry, idx) => {
+    const duration = getServiceDurationMinutes(entry.serviceId);
+    const isInRoom = entry.status === 'in_room';
+
+    if (!cumulativeByDate[entry.date]) {
+      const startBase =
+        entry.date === todayIso
+          ? Math.max(nowMinutes, Math.min(timeToMinutes(entry.appointmentTime), nowMinutes + 15))
+          : timeToMinutes(entry.appointmentTime);
+      cumulativeByDate[entry.date] = { baseMinutes: startBase, aheadCount: 0 };
+    }
+
+    const tracker = cumulativeByDate[entry.date];
+    const patientsAhead = isInRoom ? 0 : tracker.aheadCount;
+    const estStartMinutes = isInRoom ? nowMinutes : tracker.baseMinutes;
+    const estimatedWaitMinutes = isInRoom
+      ? 0
+      : entry.date === todayIso
+      ? Math.max(0, estStartMinutes - nowMinutes)
+      : Math.max(0, estStartMinutes - timeToMinutes(active[0]?.appointmentTime || entry.appointmentTime));
+
+    let remainingForCurrent = duration;
+    if (isInRoom && entry.enteredAt) {
+      const elapsedMins = Math.max(0, Math.round((nowMs - entry.enteredAt) / 60000));
+      remainingForCurrent = Math.max(5, duration - elapsedMins);
+    }
+
+    // Advance tracker for the next waiting patient on the same date
+    tracker.baseMinutes = estStartMinutes + (isInRoom ? remainingForCurrent : duration);
+    tracker.aheadCount += 1;
+
+    const isAlmostTurn = !isInRoom && patientsAhead <= 2;
+    let turnAlertLabel = `أمامك ${patientsAhead} حالات`;
+    if (isInRoom) {
+      turnAlertLabel = 'داخل الكشف الآن';
+    } else if (patientsAhead === 0) {
+      turnAlertLabel = 'أنت التالي مباشرة — استعد للدخول!';
+    } else if (patientsAhead === 1) {
+      turnAlertLabel = 'أمامك حالة واحدة — على وشك الدخول!';
+    } else if (patientsAhead === 2) {
+      turnAlertLabel = 'أمامك حالتان — على وشك الدخول!';
+    }
+
+    const estimatedEnterTime = isInRoom
+      ? minutesToTime(nowMinutes)
+      : minutesToTime(estStartMinutes);
+
+    return {
+      ...entry,
+      queueNumber: idx + 1,
+      reminderCallTime: shiftTime(estimatedEnterTime, -60),
+      arriveByTime: shiftTime(estimatedEnterTime, -5),
+      patientsAhead,
+      estimatedWaitMinutes,
+      estimatedEnterTime,
+      isAlmostTurn,
+      turnAlertLabel,
+    };
+  });
+}
+
+export type ReportPeriod = 'daily' | 'weekly' | 'monthly' | 'yearly';
+
+export interface ClinicSummaryReport {
+  periodLabel: string;
+  totalBookings: number;
+  completedCount: number;
+  waitingCount: number;
+  inRoomCount: number;
+  cancelledCount: number;
+  paidRevenueEgp: number;
+  expectedRevenueEgp: number;
+  byPaymentMethod: Record<PaymentMethod, { count: number; totalEgp: number }>;
+  topServices: { serviceId: string; title: string; count: number; totalEgp: number }[];
+}
+
+export function computeClinicSummary(
+  bookings: Booking[],
+  period: ReportPeriod,
+  settings: ClinicSettings
+): ClinicSummaryReport {
+  const now = new Date();
+  const todayIso = getTodayIso();
+
+  const matchesPeriod = (isoDate: string): boolean => {
+    const [y, m, d] = isoDate.split('-').map(Number);
+    if (!y || !m || !d) return false;
+    const dt = new Date(y, m - 1, d);
+    if (period === 'daily') return isoDate === todayIso;
+    if (period === 'weekly') {
+      const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+      const diffDays = (startOfToday.getTime() - dt.getTime()) / (1000 * 60 * 60 * 24);
+      return diffDays >= -1 && diffDays < 7;
+    }
+    if (period === 'monthly') {
+      return y === now.getFullYear() && m === now.getMonth() + 1;
+    }
+    return y === now.getFullYear();
+  };
+
+  const labelMap: Record<ReportPeriod, string> = {
+    daily: `ملخص اليوم (${todayIso})`,
+    weekly: 'ملخص آخر 7 أيام (الأسبوعي)',
+    monthly: `ملخص شهر ${now.getMonth() + 1} / ${now.getFullYear()}`,
+    yearly: `ملخص سنة ${now.getFullYear()}`,
+  };
+
+  const scoped = bookings.filter((b) => matchesPeriod(b.date));
+  const byPaymentMethod: Record<PaymentMethod, { count: number; totalEgp: number }> = {
+    clinic: { count: 0, totalEgp: 0 },
+    vodafone_cash: { count: 0, totalEgp: 0 },
+    instapay: { count: 0, totalEgp: 0 },
+  };
+  const serviceMap: Record<string, { serviceId: string; title: string; count: number; totalEgp: number }> = {};
+
+  let completedCount = 0;
+  let waitingCount = 0;
+  let inRoomCount = 0;
+  let cancelledCount = 0;
+  let paidRevenueEgp = 0;
+  let expectedRevenueEgp = 0;
+
+  scoped.forEach((b) => {
+    const fee = b.feeEgp ?? getServiceFee(b.serviceId, settings);
+    if (b.status === 'cancelled') {
+      cancelledCount += 1;
+      return;
+    }
+    if (b.status === 'completed') completedCount += 1;
+    else if (b.status === 'in_room') inRoomCount += 1;
+    else waitingCount += 1;
+
+    expectedRevenueEgp += fee;
+    if (b.paymentStatus === 'paid' || b.status === 'completed') {
+      paidRevenueEgp += fee;
+    }
+
+    const pm = b.paymentMethod || 'clinic';
+    byPaymentMethod[pm].count += 1;
+    byPaymentMethod[pm].totalEgp += fee;
+
+    if (!serviceMap[b.serviceId]) {
+      serviceMap[b.serviceId] = {
+        serviceId: b.serviceId,
+        title: b.serviceTitle,
+        count: 0,
+        totalEgp: 0,
+      };
+    }
+    serviceMap[b.serviceId].count += 1;
+    serviceMap[b.serviceId].totalEgp += fee;
+  });
+
+  const topServices = Object.values(serviceMap).sort((a, b) => b.count - a.count);
+
+  return {
+    periodLabel: labelMap[period],
+    totalBookings: scoped.length,
+    completedCount,
+    waitingCount,
+    inRoomCount,
+    cancelledCount,
+    paidRevenueEgp,
+    expectedRevenueEgp,
+    byPaymentMethod,
+    topServices,
+  };
+}
+
+export async function compressReceiptImage(file: File): Promise<{
+  dataUrl: string;
+  base64: string;
+  mimeType: string;
+  fileName: string;
+}> {
+  const allowedTypes = ['image/jpeg', 'image/png', 'image/webp'];
+  if (!allowedTypes.includes(file.type)) {
+    throw new Error('يرجى رفع صورة بصيغة JPG أو PNG أو WebP فقط.');
+  }
+  if (file.size > 6 * 1024 * 1024) {
+    throw new Error('حجم الصورة كبير جدًا. الحد الأقصى 6 ميجابايت.');
+  }
+
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('تعذر قراءة ملف الصورة.'));
+    reader.onload = () => {
+      const img = new Image();
+      img.onerror = () => reject(new Error('الملف المختار ليس صورة صالحة.'));
+      img.onload = () => {
+        const maxWidth = 900;
+        const scale = img.width > maxWidth ? maxWidth / img.width : 1;
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.max(1, Math.round(img.width * scale));
+        canvas.height = Math.max(1, Math.round(img.height * scale));
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          reject(new Error('تعذر ضغط الصورة في المتصفح.'));
+          return;
+        }
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        const dataUrl = canvas.toDataURL('image/jpeg', 0.72);
+        const base64 = dataUrl.split(',')[1] || '';
+        resolve({
+          dataUrl,
+          base64,
+          mimeType: 'image/jpeg',
+          fileName: `${file.name.replace(/\.[^.]+$/, '') || 'receipt'}.jpg`,
+        });
+      };
+      img.src = String(reader.result);
+    };
+    reader.readAsDataURL(file);
+  });
 }
 
 export function buildWhatsappMessage(entry: QueueEntry, showPrice = true): string {

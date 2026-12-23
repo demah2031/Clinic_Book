@@ -38,7 +38,12 @@ const HEADERS = [
   'ملاحظات',           // 17 (R)
   'عدد مرات التأجيل',  // 18 (S)
   'تم إرسال التذكير',  // 19 (T)
+  'إثبات الدفع',       // 20 (U) - رابط صورة الإيصال على Google Drive
+  'وقت الدخول',        // 21 (V)
+  'وقت الانتهاء',      // 22 (W)
 ];
+
+const RECEIPTS_FOLDER_NAME = 'إيصالات الدفع - عيادة د. رضوان';
 
 const ALLOWED_PRIORITIES = { urgent: 0, standard: 1, followup: 2 };
 const PRIORITY_TO_AR = {
@@ -288,8 +293,39 @@ function readAllRows() {
       notes: String(row[17] || '').replace(/^'/, ''),
       postponeCount: Number(row[18]) || 0,
       reminderSent: String(row[19] || ''),
+      paymentProofUrl: String(row[20] || '').replace(/^'/, ''),
+      enteredAt: parseBookedAt(row[21]) || 0,
+      completedAt: parseBookedAt(row[22]) || 0,
     };
   });
+}
+
+function savePaymentProofToDrive(base64Data, mimeType, fileName, bookingId) {
+  if (!base64Data || typeof base64Data !== 'string') return '';
+  const allowedMimes = ['image/jpeg', 'image/png', 'image/webp'];
+  const safeMime = allowedMimes.indexOf(mimeType) >= 0 ? mimeType : 'image/jpeg';
+  // Reject suspiciously large uploads (> ~2.5 MB encoded)
+  if (base64Data.length > 3500000) return '';
+  try {
+    const cleanBase64 = base64Data.replace(/^data:image\/\w+;base64,/, '');
+    const decoded = Utilities.base64Decode(cleanBase64);
+    const ext = safeMime === 'image/png' ? '.png' : safeMime === 'image/webp' ? '.webp' : '.jpg';
+    const safeName =
+      sanitizeCell(bookingId + '-' + (fileName || 'receipt')).replace(/[^\w\u0600-\u06FF.-]/g, '_') +
+      ext;
+    const blob = Utilities.newBlob(decoded, safeMime, safeName);
+
+    const folders = DriveApp.getFoldersByName(RECEIPTS_FOLDER_NAME);
+    const folder = folders.hasNext()
+      ? folders.next()
+      : DriveApp.createFolder(RECEIPTS_FOLDER_NAME);
+    const file = folder.createFile(blob);
+    file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+    return file.getUrl();
+  } catch (err) {
+    Logger.log('Receipt upload error: ' + String(err));
+    return '';
+  }
 }
 
 function computePriorityQueue(rows) {
@@ -354,6 +390,9 @@ function stripInternal(row) {
     paymentMethod: row.paymentMethod,
     paymentStatus: row.paymentStatus,
     paymentRef: row.paymentRef,
+    paymentProofUrl: row.paymentProofUrl || '',
+    enteredAt: row.enteredAt || undefined,
+    completedAt: row.completedAt || undefined,
   };
 }
 
@@ -494,6 +533,13 @@ function doPost(e) {
         return jsonResponse({ ok: false, error: 'لا يمكن تسجيل أكثر من حجزين لنفس الرقم في اليوم' });
       }
 
+      const paymentProofUrl = savePaymentProofToDrive(
+        body.paymentProofBase64,
+        body.paymentProofMime,
+        body.paymentProofName,
+        id
+      );
+
       sheet.appendRow([
         id,
         formatDateTimeArabic(bookedAt),
@@ -515,6 +561,9 @@ function doPost(e) {
         sanitizeCell(body.notes || ''),
         0,
         'لا',
+        paymentProofUrl,
+        '',
+        '',
       ]);
 
       const queue = refreshQueueOrderColumn(sheet);
@@ -587,12 +636,19 @@ function doPost(e) {
       if (!target) {
         return jsonResponse({ ok: false, error: 'الحجز غير موجود' });
       }
+      const nowFormatted = formatDateTimeArabic(Date.now());
       if (action === 'in_room') {
+        // Auto cross off the previous in-room patient as completed when the doctor moves to a new patient
         rows.forEach(function (r) {
           if (r.status === 'in_room' && r.id !== id) {
-            sheet.getRange(r.rowIndex, 13).setValue(STATUS_TO_AR.confirmed);
+            sheet.getRange(r.rowIndex, 13).setValue(STATUS_TO_AR.completed);
+            sheet.getRange(r.rowIndex, 23).setValue(nowFormatted);
           }
         });
+        sheet.getRange(target.rowIndex, 22).setValue(nowFormatted);
+      }
+      if (action === 'completed') {
+        sheet.getRange(target.rowIndex, 23).setValue(nowFormatted);
       }
       const nextStatus = action === 'cancel' ? 'cancelled' : action;
       sheet.getRange(target.rowIndex, 13).setValue(STATUS_TO_AR[nextStatus]);
