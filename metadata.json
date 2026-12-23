@@ -1,0 +1,6 @@
+{
+  "name": "عيادة د. رضوان السيد رضوان لطب الأطفال",
+  "description": "موقع وحجز خدمات عيادة د. رضوان السيد رضوان لطب الأطفال بنظام أولوية الحجز وتأكيد واتساب وتذكير صوتي قبل الموعد بساعة.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

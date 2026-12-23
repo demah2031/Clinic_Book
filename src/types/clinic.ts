@@ -1,0 +1,91 @@
+export type PriorityLevel = 'urgent' | 'standard' | 'followup';
+
+export type BookingStatus = 'confirmed' | 'postponed' | 'in_room' | 'completed' | 'cancelled';
+
+export interface ServiceItem {
+  id: string;
+  orderLabel: string;
+  title: string;
+  shortDesc: string;
+  durationMinutes: number;
+  feeEgp: number;
+  image?: string;
+  accentBg: string;
+  accentColor: string;
+  illustrationKey: 'checkup' | 'newborn' | 'vaccine' | 'growth' | 'nutrition' | 'emergency';
+  featured?: boolean;
+}
+
+export interface Booking {
+  id: string;
+  childName: string;
+  childAge: string;
+  parentName: string;
+  phone: string;
+  serviceId: string;
+  serviceTitle: string;
+  date: string; // YYYY-MM-DD
+  appointmentTime: string; // HH:mm 24h
+  priority: PriorityLevel;
+  bookedAt: number;
+  status: BookingStatus;
+  notes?: string;
+  postponeCount: number;
+}
+
+export interface QueueEntry extends Booking {
+  queueNumber: number;
+  reminderCallTime: string; // HH:mm (1 hour before)
+  arriveByTime: string; // HH:mm (5 minutes before)
+}
+
+export interface UploadedAudioMeta {
+  name: string;
+  sizeBytes: number;
+  mimeType: string;
+  uploadedAt: number;
+}
+
+export interface ClinicAnnouncement {
+  id: string;
+  title: string;
+  body: string;
+  dateLabel: string;
+  category: 'hours' | 'vaccine' | 'notice';
+}
+
+export interface ClinicSettings {
+  bookingOpen: boolean;
+  dailyCap: number;
+  staffPin: string;
+}
+
+export interface WeeklyScheduleItem {
+  dayIndex: number; // 0 = Sun ... 6 = Sat
+  dayName: string;
+  hours: string;
+  isClosed?: boolean;
+  note?: string;
+}
+
+export interface EmergencyGuideItem {
+  id: string;
+  title: string;
+  summary: string;
+  signs: string[];
+  actionText: string;
+}
+
+export interface CommonIllnessItem {
+  id: string;
+  title: string;
+  homeCare: string[];
+  avoidList: string[];
+  seeDoctorWhen: string;
+}
+
+export interface NotificationPrefs {
+  enabled: boolean;
+  phone: string;
+  intervalMinutes: 15 | 30 | 60;
+}

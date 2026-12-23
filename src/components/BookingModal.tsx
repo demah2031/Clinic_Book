@@ -1,0 +1,520 @@
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import {
+  CheckCircle2,
+  Copy,
+  Check,
+  MessageCircle,
+  PhoneCall,
+  X,
+} from 'lucide-react';
+import {
+  buildWhatsappMessage,
+  buildWhatsappUrl,
+  formatTimeArabic,
+  getBookedSlotsForDate,
+  getTodayIso,
+  isDateFriday,
+  normalizeEgyptianPhone,
+  PRIORITY_META,
+  SERVICES,
+  TIME_SLOTS,
+} from '../data/clinicData';
+import {
+  Booking,
+  ClinicSettings,
+  PriorityLevel,
+  QueueEntry,
+} from '../types/clinic';
+
+interface BookingModalProps {
+  isOpen: boolean;
+  initialServiceId: string | null;
+  allBookings: Booking[];
+  settings: ClinicSettings;
+  onClose: () => void;
+  onCreateBooking: (
+    booking: Omit<Booking, 'id' | 'bookedAt' | 'status' | 'postponeCount'>
+  ) => QueueEntry;
+  onSimulateCallFor: (childName: string, appointmentTime: string) => void;
+  onOpenLookup: (phone: string) => void;
+}
+
+export function BookingModal({
+  isOpen,
+  initialServiceId,
+  allBookings,
+  settings,
+  onClose,
+  onCreateBooking,
+  onSimulateCallFor,
+  onOpenLookup,
+}: BookingModalProps) {
+  const [childName, setChildName] = useState('');
+  const [childAge, setChildAge] = useState('');
+  const [parentName, setParentName] = useState('');
+  const [phone, setPhone] = useState('');
+  const [serviceId, setServiceId] = useState(SERVICES[0].id);
+  const [date, setDate] = useState(getTodayIso());
+  const [appointmentTime, setAppointmentTime] = useState(TIME_SLOTS[0]);
+  const [priority, setPriority] = useState<PriorityLevel>('standard');
+  const [notes, setNotes] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const [confirmedEntry, setConfirmedEntry] = useState<QueueEntry | null>(null);
+  const [copied, setCopied] = useState(false);
+
+  const bookedSlots = useMemo(
+    () => getBookedSlotsForDate(allBookings, date),
+    [allBookings, date]
+  );
+
+  const activeForDateCount = useMemo(
+    () =>
+      allBookings.filter(
+        (b) => b.date === date && b.status !== 'cancelled' && b.status !== 'completed'
+      ).length,
+    [allBookings, date]
+  );
+
+  useEffect(() => {
+    if (!isOpen) return;
+    setError(null);
+    setConfirmedEntry(null);
+    setCopied(false);
+    if (initialServiceId) {
+      setServiceId(initialServiceId);
+      if (initialServiceId === 'urgent-consult') {
+        setPriority('urgent');
+      }
+    }
+    const firstFree = TIME_SLOTS.find((s) => !bookedSlots.has(s));
+    if (firstFree) setAppointmentTime(firstFree);
+  }, [isOpen, initialServiceId, date, bookedSlots]);
+
+  if (!isOpen) return null;
+
+  const selectedService = SERVICES.find((s) => s.id === serviceId) || SERVICES[0];
+  const isFridaySelected = isDateFriday(date);
+  const isDailyCapReached = activeForDateCount >= settings.dailyCap;
+  const isClosedToday = !settings.bookingOpen && date === getTodayIso();
+
+  const handleSubmit = (e: FormEvent) => {
+    e.preventDefault();
+    setError(null);
+
+    if (isClosedToday) {
+      setError('عذرًا، تم إغلاق استقبال حجوزات اليوم من قبل العيادة. يمكنك اختيار يوم آخر.');
+      return;
+    }
+    if (isFridaySelected) {
+      setError('يوم الجمعة إجازة أسبوعية للعيادة. يرجى اختيار يوم آخر.');
+      return;
+    }
+    if (isDailyCapReached) {
+      setError(`اكتمل الحد الأقصى لحجوزات هذا اليوم (${settings.dailyCap} حالة). يرجى اختيار يوم آخر.`);
+      return;
+    }
+    if (!childName.trim()) {
+      setError('يرجى إدخال اسم الطفل.');
+      return;
+    }
+    if (!parentName.trim()) {
+      setError('يرجى إدخال اسم ولي الأمر.');
+      return;
+    }
+    const cleanPhone = normalizeEgyptianPhone(phone);
+    if (cleanPhone.length < 10) {
+      setError('يرجى إدخال رقم هاتف صحيح (مثال: 01012345678).');
+      return;
+    }
+
+    // Prevent more than 2 active bookings per phone on the same date
+    const phoneActiveSameDate = allBookings.filter(
+      (b) =>
+        b.date === date &&
+        b.status !== 'cancelled' &&
+        b.status !== 'completed' &&
+        normalizeEgyptianPhone(b.phone) === cleanPhone
+    ).length;
+
+    if (phoneActiveSameDate >= 2) {
+      setError('لا يمكن تسجيل أكثر من حجزين نشطين لنفس رقم الهاتف في نفس اليوم.');
+      return;
+    }
+
+    if (bookedSlots.has(appointmentTime)) {
+      setError('هذا الموعد محجوز بالفعل، يرجى اختيار وقت متاح آخر.');
+      return;
+    }
+
+    const entry = onCreateBooking({
+      childName: childName.trim(),
+      childAge: childAge.trim() || 'غير محدد',
+      parentName: parentName.trim(),
+      phone: cleanPhone,
+      serviceId: selectedService.id,
+      serviceTitle: selectedService.title,
+      date,
+      appointmentTime,
+      priority,
+      notes: notes.trim() || undefined,
+    });
+
+    setConfirmedEntry(entry);
+  };
+
+  const handleCopyMessage = async (text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch {
+      // Ignore clipboard failure
+    }
+  };
+
+  const resetAndClose = () => {
+    setChildName('');
+    setChildAge('');
+    setParentName('');
+    setPhone('');
+    setNotes('');
+    setPriority('standard');
+    setConfirmedEntry(null);
+    onClose();
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-[#0F2942]/45 backdrop-blur-sm p-4"
+      role="dialog"
+      aria-modal="true"
+      aria-label="حجز موعد جديد في عيادة الأطفال"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) resetAndClose();
+      }}
+    >
+      <div className="relative w-full max-w-2xl max-h-[92vh] overflow-y-auto rounded-[2rem] bg-white shadow-2xl border border-[#0F2942]/10 animate-soft-pop">
+        {/* Header */}
+        <div className="sticky top-0 z-10 flex items-center justify-between gap-4 border-b border-[#0F2942]/8 bg-white/95 backdrop-blur-sm px-6 py-5">
+          <div>
+            <h2 className="font-display text-2xl font-extrabold text-[#0F2942]">
+              {confirmedEntry ? 'تم تأكيد الحجز بنجاح' : 'حجز موعد جديد حسب الأولوية'}
+            </h2>
+            <p className="text-xs text-[#4A6580] mt-0.5 tabular-nums">
+              {confirmedEntry
+                ? 'تم تسجيل الدور وتجهيز رسالة الواتساب والتذكير الصوتي'
+                : `المتاح اليوم: ${Math.max(0, settings.dailyCap - activeForDateCount)} من أصل ${settings.dailyCap} حجز`}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={resetAndClose}
+            aria-label="إغلاق نافذة الحجز"
+            className="inline-flex h-10 w-10 items-center justify-center rounded-full bg-[#F6FBFF] text-[#0F2942] hover:bg-[#E6F7F5] transition-colors cursor-pointer"
+          >
+            <X className="h-5 w-5" />
+          </button>
+        </div>
+
+        {!confirmedEntry ? (
+          <form onSubmit={handleSubmit} className="p-6 sm:p-7 space-y-5">
+            {error && (
+              <div className="rounded-2xl bg-[#FEF2F2] border border-[#DC2626]/20 px-4 py-3 text-sm font-bold text-[#B91C1C]">
+                {error}
+              </div>
+            )}
+
+            {(isClosedToday || isFridaySelected) && !error && (
+              <div className="rounded-2xl bg-[#FFFBEB] border border-[#F59E0B]/30 px-4 py-3 text-sm font-bold text-[#92400E]">
+                {isClosedToday
+                  ? 'حجز اليوم مغلق مؤقتًا من العيادة — اختر تاريخًا آخر لإتمام الحجز.'
+                  : 'يوم الجمعة إجازة أسبوعية — اختر يومًا من السبت إلى الخميس.'}
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-sm font-bold text-[#0F2942] mb-1.5">
+                  اسم الطفل *
+                </label>
+                <input
+                  type="text"
+                  value={childName}
+                  onChange={(e) => setChildName(e.target.value)}
+                  placeholder="مثال: حمزة أحمد"
+                  className="w-full rounded-xl border border-[#0F2942]/15 bg-[#F6FBFF] px-4 py-3 text-sm text-[#0F2942] focus:border-[#0D9488] focus:bg-white focus:outline-none focus:ring-3 focus:ring-[#0D9488]/12"
+                />
+              </div>
+              <div>
+                <label className="block text-sm font-bold text-[#0F2942] mb-1.5">
+                  عمر الطفل
+                </label>
+                <input
+                  type="text"
+                  value={childAge}
+                  onChange={(e) => setChildAge(e.target.value)}
+                  placeholder="مثال: سنتان ونصف"
+                  className="w-full rounded-xl border border-[#0F2942]/15 bg-[#F6FBFF] px-4 py-3 text-sm text-[#0F2942] focus:border-[#0D9488] focus:bg-white focus:outline-none focus:ring-3 focus:ring-[#0D9488]/12"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-sm font-bold text-[#0F2942] mb-1.5">
+                  اسم ولي الأمر *
+                </label>
+                <input
+                  type="text"
+                  value={parentName}
+                  onChange={(e) => setParentName(e.target.value)}
+                  placeholder="مثال: أحمد محمود"
+                  className="w-full rounded-xl border border-[#0F2942]/15 bg-[#F6FBFF] px-4 py-3 text-sm text-[#0F2942] focus:border-[#0D9488] focus:bg-white focus:outline-none focus:ring-3 focus:ring-[#0D9488]/12"
+                />
+              </div>
+              <div>
+                <label className="block text-sm font-bold text-[#0F2942] mb-1.5">
+                  رقم الهاتف (للواتساب والمتابعة) *
+                </label>
+                <input
+                  type="tel"
+                  dir="ltr"
+                  value={phone}
+                  onChange={(e) => setPhone(e.target.value)}
+                  placeholder="01012345678"
+                  className="w-full rounded-xl border border-[#0F2942]/15 bg-[#F6FBFF] px-4 py-3 text-right text-sm font-bold tabular-nums text-[#0F2942] focus:border-[#0D9488] focus:bg-white focus:outline-none focus:ring-3 focus:ring-[#0D9488]/12"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-sm font-bold text-[#0F2942] mb-1.5">
+                  الخدمة المطلوبة
+                </label>
+                <select
+                  value={serviceId}
+                  onChange={(e) => {
+                    setServiceId(e.target.value);
+                    if (e.target.value === 'urgent-consult') setPriority('urgent');
+                  }}
+                  className="w-full rounded-xl border border-[#0F2942]/15 bg-[#F6FBFF] px-4 py-3 text-sm font-medium text-[#0F2942] focus:border-[#0D9488] focus:bg-white focus:outline-none focus:ring-3 focus:ring-[#0D9488]/12"
+                >
+                  {SERVICES.map((srv) => (
+                    <option key={srv.id} value={srv.id}>
+                      {srv.title} — {srv.feeEgp} جنيه
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-sm font-bold text-[#0F2942] mb-1.5">
+                  تاريخ الكشف
+                </label>
+                <input
+                  type="date"
+                  value={date}
+                  onChange={(e) => setDate(e.target.value)}
+                  className="w-full rounded-xl border border-[#0F2942]/15 bg-[#F6FBFF] px-4 py-3 text-sm tabular-nums text-[#0F2942] focus:border-[#0D9488] focus:bg-white focus:outline-none focus:ring-3 focus:ring-[#0D9488]/12"
+                />
+              </div>
+            </div>
+
+            {/* Smart Conflict-Free Time Slot Grid */}
+            <div>
+              <div className="flex items-center justify-between mb-2">
+                <span className="text-sm font-bold text-[#0F2942]">
+                  اختر موعدًا متاحًا (المواعيد المحجوزة مقفلة تلقائيًا)
+                </span>
+              </div>
+              <div className="grid grid-cols-3 sm:grid-cols-4 gap-2">
+                {TIME_SLOTS.map((slot) => {
+                  const isTaken = bookedSlots.has(slot);
+                  const isSelected = appointmentTime === slot && !isTaken;
+                  return (
+                    <button
+                      key={slot}
+                      type="button"
+                      disabled={isTaken}
+                      onClick={() => setAppointmentTime(slot)}
+                      className={`rounded-xl border py-2.5 px-2 text-xs font-bold tabular-nums transition-all ${
+                        isTaken
+                          ? 'border-[#0F2942]/8 bg-[#F1F5F9] text-[#94A3B8] line-through cursor-not-allowed'
+                          : isSelected
+                          ? 'border-[#0D9488] bg-[#0D9488] text-white shadow-sm cursor-pointer'
+                          : 'border-[#0F2942]/12 bg-white text-[#0F2942] hover:border-[#0D9488] cursor-pointer'
+                      }`}
+                    >
+                      {formatTimeArabic(slot)}
+                      {isTaken && <span className="block text-[10px] no-underline">محجوز</span>}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Priority Level */}
+            <div>
+              <span className="block text-sm font-bold text-[#0F2942] mb-2">
+                مستوى الأولوية
+              </span>
+              <div className="grid grid-cols-3 gap-2">
+                {(['standard', 'urgent', 'followup'] as PriorityLevel[]).map((lvl) => {
+                  const meta = PRIORITY_META[lvl];
+                  const active = priority === lvl;
+                  return (
+                    <button
+                      key={lvl}
+                      type="button"
+                      onClick={() => setPriority(lvl)}
+                      className={`rounded-xl border p-3 text-center transition-all cursor-pointer ${
+                        active
+                          ? 'border-[#0D9488] bg-[#E6F7F5] shadow-sm'
+                          : 'border-[#0F2942]/10 bg-white hover:bg-[#F6FBFF]'
+                      }`}
+                    >
+                      <p
+                        className="text-xs sm:text-sm font-bold"
+                        style={{ color: active ? '#0F2942' : meta.textColor }}
+                      >
+                        {meta.label}
+                      </p>
+                      <p className="mt-0.5 text-[10px] sm:text-[11px] text-[#4A6580] leading-tight">
+                        {meta.hint}
+                      </p>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-sm font-bold text-[#0F2942] mb-1.5">
+                ملاحظات للطبيب (اختياري)
+              </label>
+              <textarea
+                rows={2}
+                value={notes}
+                onChange={(e) => setNotes(e.target.value)}
+                placeholder="الأعراض الحالية أو أي حساسية معروفة..."
+                className="w-full rounded-xl border border-[#0F2942]/15 bg-[#F6FBFF] px-4 py-3 text-sm text-[#0F2942] focus:border-[#0D9488] focus:bg-white focus:outline-none focus:ring-3 focus:ring-[#0D9488]/12"
+              />
+            </div>
+
+            <div className="flex flex-wrap items-center justify-end gap-3 pt-2 border-t border-[#0F2942]/8">
+              <button
+                type="button"
+                onClick={resetAndClose}
+                className="rounded-full px-6 py-3 text-sm font-bold text-[#4A6580] hover:bg-[#F6FBFF] transition-colors cursor-pointer"
+              >
+                إلغاء
+              </button>
+              <button
+                type="submit"
+                className="rounded-full bg-[#0D9488] px-8 py-3.5 text-sm font-bold text-white shadow-lg shadow-[#0D9488]/25 transition-all duration-200 hover:bg-[#0F766E] hover:-translate-y-0.5 cursor-pointer"
+              >
+                تأكيد الحجز وإصدار رسالة واتساب
+              </button>
+            </div>
+          </form>
+        ) : (
+          <div className="p-6 sm:p-7 space-y-6">
+            <div className="flex flex-col sm:flex-row items-center gap-5 rounded-3xl bg-gradient-to-l from-[#E6F7F5] to-[#F0F9FF] p-5 border border-[#0D9488]/20">
+              <div className="flex h-20 w-20 shrink-0 flex-col items-center justify-center rounded-2xl bg-[#0D9488] text-white shadow-lg shadow-[#0D9488]/25">
+                <span className="text-[11px] font-medium">رقم الدور</span>
+                <span className="font-display text-3xl font-extrabold leading-none tabular-nums">
+                  #{confirmedEntry.queueNumber}
+                </span>
+              </div>
+              <div className="text-center sm:text-right">
+                <div className="inline-flex items-center gap-1.5 text-sm font-bold text-[#0F766E] mb-1">
+                  <CheckCircle2 className="h-4 w-4" />
+                  <span>تم تسجيل أولوية الحجز للطفل {confirmedEntry.childName}</span>
+                </div>
+                <p className="text-sm text-[#35516B] tabular-nums">
+                  الموعد: <strong>{formatTimeArabic(confirmedEntry.appointmentTime)}</strong> ·
+                  التذكير الصوتي:{' '}
+                  <strong>{formatTimeArabic(confirmedEntry.reminderCallTime)}</strong> · الحضور
+                  قبل الموعد بـ 5 دقائق:{' '}
+                  <strong>{formatTimeArabic(confirmedEntry.arriveByTime)}</strong>
+                </p>
+              </div>
+            </div>
+
+            {(() => {
+              const waText = buildWhatsappMessage(confirmedEntry);
+              const waUrl = buildWhatsappUrl(confirmedEntry.phone, waText);
+              return (
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between">
+                    <p className="font-display text-base font-bold text-[#0F2942]">
+                      رسالة التأكيد الجاهزة للواتساب
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => handleCopyMessage(waText)}
+                      className="inline-flex items-center gap-1.5 text-xs font-bold text-[#0D9488] hover:text-[#0F766E] cursor-pointer"
+                    >
+                      {copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+                      <span>{copied ? 'تم النسخ' : 'نسخ الرسالة'}</span>
+                    </button>
+                  </div>
+                  <pre className="whitespace-pre-wrap rounded-2xl bg-[#F0FDF4] border border-[#16A34A]/20 p-4 font-sans text-xs sm:text-sm leading-relaxed text-[#14532D] text-right">
+                    {waText}
+                  </pre>
+
+                  <div className="flex flex-wrap items-center gap-3 pt-2">
+                    <a
+                      href={waUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="flex-1 min-w-[200px] inline-flex items-center justify-center gap-2 rounded-full bg-[#16A34A] px-6 py-3.5 text-sm font-bold text-white shadow-md shadow-[#16A34A]/20 hover:bg-[#15803D] transition-colors"
+                    >
+                      <MessageCircle className="h-4 w-4" />
+                      <span>إرسال / فتح في واتساب</span>
+                    </a>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const name = confirmedEntry.childName;
+                        const time = confirmedEntry.appointmentTime;
+                        resetAndClose();
+                        onSimulateCallFor(name, time);
+                      }}
+                      className="inline-flex items-center justify-center gap-2 rounded-full bg-[#FFF1E8] px-5 py-3.5 text-sm font-bold text-[#EA580C] hover:bg-[#FFE4D1] transition-colors cursor-pointer"
+                    >
+                      <PhoneCall className="h-4 w-4" />
+                      <span>تجربة التذكير الصوتي</span>
+                    </button>
+                  </div>
+                </div>
+              );
+            })()}
+
+            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#0F2942]/8 pt-4">
+              <button
+                type="button"
+                onClick={() => {
+                  const p = confirmedEntry.phone;
+                  resetAndClose();
+                  onOpenLookup(p);
+                }}
+                className="text-sm font-bold text-[#0D9488] hover:underline cursor-pointer"
+              >
+                تفعيل إشعارات كل نصف ساعة أو تعديل الحجز
+              </button>
+              <button
+                type="button"
+                onClick={resetAndClose}
+                className="rounded-full bg-[#0F2942] px-6 py-2.5 text-sm font-bold text-white hover:bg-[#1A3F63] transition-colors cursor-pointer"
+              >
+                تم
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

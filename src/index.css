@@ -1,0 +1,254 @@
+@import "tailwindcss";
+
+@theme {
+  --font-display: "Baloo Bhaijaan 2", system-ui, sans-serif;
+  --font-body: "Tajawal", system-ui, sans-serif;
+  --color-clinic-teal: #0d9488;
+  --color-clinic-teal-dark: #0f766e;
+  --color-clinic-sky: #0ea5e9;
+  --color-clinic-coral: #f97316;
+  --color-clinic-sun: #f59e0b;
+  --color-clinic-ink: #0f2942;
+  --color-clinic-muted: #4a6580;
+  --color-clinic-canvas: #f6fbff;
+  --color-clinic-mint: #e6f7f5;
+  --color-clinic-peach: #fff1e8;
+  --color-clinic-butter: #fff9e6;
+}
+
+@layer base {
+  html {
+    scroll-behavior: smooth;
+    font-family: var(--font-body);
+    background-color: var(--color-clinic-canvas);
+    color: var(--color-clinic-ink);
+  }
+
+  h1, h2, h3, h4, .font-display {
+    font-family: var(--font-display);
+  }
+}
+
+/* Lively organic animations (compositor-only: transform, opacity) */
+@keyframes float-slow {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) rotate(0deg);
+  }
+  50% {
+    transform: translate3d(0, -14px, 0) rotate(3deg);
+  }
+}
+
+@keyframes float-reverse {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) rotate(0deg);
+  }
+  50% {
+    transform: translate3d(0, 12px, 0) rotate(-3deg);
+  }
+}
+
+@keyframes drift-horizontal {
+  0%, 100% {
+    transform: translate3d(0, 0, 0);
+  }
+  50% {
+    transform: translate3d(18px, -6px, 0);
+  }
+}
+
+@keyframes spin-very-slow {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes soft-pop {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 18px, 0) scale(0.97);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes blob-breathe {
+  0%, 100% {
+    transform: scale(1) rotate(0deg);
+  }
+  33% {
+    transform: scale(1.04, 0.96) rotate(4deg);
+  }
+  66% {
+    transform: scale(0.97, 1.04) rotate(-3deg);
+  }
+}
+
+@keyframes sound-bar {
+  0%, 100% {
+    transform: scaleY(0.28);
+  }
+  50% {
+    transform: scaleY(1);
+  }
+}
+
+@keyframes heartbeat-draw {
+  0% {
+    stroke-dashoffset: 620;
+    opacity: 0.45;
+  }
+  55% {
+    stroke-dashoffset: 0;
+    opacity: 1;
+  }
+  100% {
+    stroke-dashoffset: -620;
+    opacity: 0.45;
+  }
+}
+
+@keyframes ring-shake {
+  0%, 100% {
+    transform: rotate(0deg) scale(1);
+  }
+  15% {
+    transform: rotate(12deg) scale(1.05);
+  }
+  30% {
+    transform: rotate(-12deg) scale(1.05);
+  }
+  45% {
+    transform: rotate(9deg) scale(1.03);
+  }
+  60% {
+    transform: rotate(-9deg) scale(1.03);
+  }
+  75% {
+    transform: rotate(4deg) scale(1.01);
+  }
+}
+
+@keyframes ripple-ring {
+  0% {
+    transform: scale(0.92);
+    opacity: 0.55;
+  }
+  100% {
+    transform: scale(1.55);
+    opacity: 0;
+  }
+}
+
+@keyframes marquee-rtl {
+  0% {
+    transform: translate3d(0, 0, 0);
+  }
+  100% {
+    transform: translate3d(50%, 0, 0);
+  }
+}
+
+@keyframes sway-gentle {
+  0%, 100% {
+    transform: rotate(-4deg);
+  }
+  50% {
+    transform: rotate(4deg);
+  }
+}
+
+.animate-float-slow {
+  animation: float-slow 6.5s ease-in-out infinite;
+}
+
+.animate-float-reverse {
+  animation: float-reverse 7.5s ease-in-out infinite;
+}
+
+.animate-drift {
+  animation: drift-horizontal 10s ease-in-out infinite;
+}
+
+.animate-spin-slow {
+  animation: spin-very-slow 28s linear infinite;
+}
+
+.animate-blob-breathe {
+  animation: blob-breathe 12s ease-in-out infinite;
+}
+
+.animate-soft-pop {
+  animation: soft-pop 0.55s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.animate-heartbeat-draw {
+  stroke-dasharray: 620;
+  animation: heartbeat-draw 4.8s ease-in-out infinite;
+}
+
+.animate-ring-shake {
+  animation: ring-shake 1.6s ease-in-out infinite;
+}
+
+.animate-ripple-ring {
+  animation: ripple-ring 1.9s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+}
+
+.animate-sway {
+  animation: sway-gentle 4.6s ease-in-out infinite;
+  transform-origin: center bottom;
+}
+
+.animate-sound-bar {
+  animation: sound-bar 0.85s ease-in-out infinite;
+  transform-origin: bottom center;
+}
+
+.animate-marquee-rtl {
+  animation: marquee-rtl 30s linear infinite;
+}
+
+.organic-photo-frame {
+  border-radius: 56% 44% 52% 48% / 44% 56% 44% 56%;
+}
+
+.organic-card-corner {
+  border-radius: 28px 28px 28px 8px;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.text-balance {
+  text-wrap: balance;
+}
+
+/* Soft subtle dotted background texture */
+.bg-clinic-dots {
+  background-image: radial-gradient(rgba(13, 148, 136, 0.14) 1.2px, transparent 1.2px);
+  background-size: 26px 26px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-float-slow,
+  .animate-float-reverse,
+  .animate-drift,
+  .animate-spin-slow,
+  .animate-blob-breathe,
+  .animate-soft-pop,
+  .animate-heartbeat-draw,
+  .animate-ring-shake,
+  .animate-ripple-ring,
+  .animate-sway,
+  .animate-sound-bar,
+  .animate-marquee-rtl {
+    animation: none !important;
+  }
+}

@@ -1,0 +1,536 @@
+import {
+  Booking,
+  ClinicAnnouncement,
+  ClinicSettings,
+  CommonIllnessItem,
+  EmergencyGuideItem,
+  PriorityLevel,
+  QueueEntry,
+  ServiceItem,
+  WeeklyScheduleItem,
+} from '../types/clinic';
+import heroClinicImg from '../assets/images/hero_pediatric_clinic_1797995079548.jpg';
+import newbornCareImg from '../assets/images/service_newborn_care_1797995078849.jpg';
+import vaccinationsImg from '../assets/images/service_vaccinations_1797995079832.jpg';
+import growthCheckupImg from '../assets/images/service_growth_checkup_1797995078922.jpg';
+
+export const CLINIC_IMAGES = {
+  heroClinic: heroClinicImg,
+  newbornCare: newbornCareImg,
+  vaccinations: vaccinationsImg,
+  growthCheckup: growthCheckupImg,
+};
+
+export const DEFAULT_REMINDER_AUDIO_URL = `${import.meta.env.BASE_URL}assets/aistudio/Generated_Audio_December_23__2026_-_12_42PM_f7a3a538.wav`;
+
+export const CLINIC_INFO = {
+  brandShort: 'عيادة د. رضوان',
+  doctorFullName: 'د. رضوان السيد رضوان',
+  specialty: 'استشاري طب الأطفال وحديثي الولادة',
+  whatsappDisplay: '0100 555 2480',
+  whatsappE164: '201005552480',
+  hoursSummary: 'السبت إلى الخميس · 4:00 مساءً حتى 10:00 مساءً',
+  addressPlaceholder: 'نجع حمادي · شارع بورسعيد · محافظة قنا',
+  googleMapsUrl:
+    'https://www.google.com/maps/place/%D8%B9%D9%8A%D8%A7%D8%AF%D8%A9+%D8%A7%D9%84%D8%AF%D9%83%D8%AA%D9%88%D8%B1+%D8%B1%D8%B6%D9%88%D8%A7%D9%86+%D9%84%D8%B7%D8%A8+%D8%A7%D9%84%D8%A3%D8%B7%D9%81%D8%A7%D9%84%E2%80%AD/@26.0451551,32.2427609,817m/data=!3m2!1e3!4b1!4m6!3m5!1s0x1448d1324c81084d:0xd785310575540c32!8m2!3d26.0451551!4d32.2427609!16s%2Fg%2F11_2llltck!5m1!1e1?hl=en&entry=ttu&g_ep=EgoyMDI2MTIxNi4wIKXMDSoASAFQAw%3D%3D',
+  googleMapsDirectionsUrl:
+    'https://www.google.com/maps/dir/?api=1&destination=26.0451551,32.2427609',
+  mapEmbedUrl:
+    'https://maps.google.com/maps?q=%D8%B9%D9%8A%D8%A7%D8%AF%D8%A9+%D8%A7%D9%84%D8%AF%D9%83%D8%AA%D9%88%D8%B1+%D8%B1%D8%B6%D9%88%D8%A7%D9%86+%D9%84%D8%B7%D8%A8+%D8%A7%D9%84%D8%A3%D8%B7%D9%81%D8%A7%D9%84&ll=26.0451551,32.2427609&z=17&output=embed&hl=ar',
+  emergencyHotline: '123',
+  voiceReminderScript:
+    'أهلاً بحضرتك من عيادة الدكتور رضوان السيد رضوان لطب الأطفال. حبينا نفكر حضرتك إنه متبقي ساعة واحدة بس على ميعاد كشف بطلنا الصغير. من فضلك استعد بهدوء، ويا ريت تشرفنا قبل ميعادك بخمس دقايق علشان يدخل في دوره براحة ومن غير أي انتظار. نتمنالكم دوام الصحة والسعادة، ونورتونا دايماً.',
+};
+
+export const TIME_SLOTS = [
+  '16:00',
+  '16:30',
+  '17:00',
+  '17:30',
+  '18:00',
+  '18:30',
+  '19:00',
+  '19:30',
+  '20:00',
+  '20:30',
+  '21:00',
+  '21:30',
+];
+
+export const DEFAULT_SETTINGS: ClinicSettings = {
+  bookingOpen: true,
+  dailyCap: 25,
+  // Demo reception PIN — change inside Google Apps Script or code before production use
+  staffPin: '1234',
+};
+
+export const WEEKLY_SCHEDULE: WeeklyScheduleItem[] = [
+  { dayIndex: 6, dayName: 'السبت', hours: '4:00 م – 10:00 م', note: 'كشوفات ومتابعة' },
+  { dayIndex: 0, dayName: 'الأحد', hours: '4:00 م – 10:00 م', note: 'كشوفات وتطعيمات' },
+  { dayIndex: 1, dayName: 'الاثنين', hours: '4:00 م – 10:00 م', note: 'كشوفات وحديثي الولادة' },
+  { dayIndex: 2, dayName: 'الثلاثاء', hours: '4:00 م – 10:00 م', note: 'كشوفات ومتابعة نمو' },
+  { dayIndex: 3, dayName: 'الأربعاء', hours: '4:00 م – 10:00 م', note: 'كشوفات وتطعيمات' },
+  { dayIndex: 4, dayName: 'الخميس', hours: '4:00 م – 9:30 م', note: 'كشوفات واستشارات' },
+  { dayIndex: 5, dayName: 'الجمعة', hours: 'إجازة أسبوعية', isClosed: true, note: 'للحالات الطارئة يرجى التوجه للطوارئ' },
+];
+
+export const DEFAULT_ANNOUNCEMENTS: ClinicAnnouncement[] = [
+  {
+    id: 'ann-1',
+    title: 'توفر تطعيمات الموسم الإضافية',
+    body: 'تتوفر الآن بالعيادة جميع جرعات التطعيمات الإضافية ومتابعة جدول التطعيمات من عمر شهرين.',
+    dateLabel: 'تحديث اليوم',
+    category: 'vaccine',
+  },
+  {
+    id: 'ann-2',
+    title: 'تذكير هام بشأن الحضور المبكر',
+    body: 'يرجى الحضور قبل الموعد بـ 5 دقائق لضمان دخول طفلك في دوره دون أي انتظار، وتصلك رسالة صوتية قبل الموعد بساعة.',
+    dateLabel: 'إشعار العيادة',
+    category: 'notice',
+  },
+  {
+    id: 'ann-3',
+    title: 'مواعيد العيادة المسائية مستمرة',
+    body: 'نستقبل أطفالكم يوميًا من السبت إلى الخميس من 4:00 مساءً حتى 10:00 مساءً بأولوية الحجز.',
+    dateLabel: 'مواعيد العمل',
+    category: 'hours',
+  },
+];
+
+export const EMERGENCY_SIGNS: EmergencyGuideItem[] = [
+  {
+    id: 'em-breathing',
+    title: 'صعوبة التنفس',
+    summary: 'ضيق التنفس يتصاعد سريعًا عند الأطفال وهو دائمًا الأولوية القصوى.',
+    signs: [
+      'ازرقاق أو رمادية حول الشفتين أو اللسان أو أطراف الأصابع.',
+      'انسحاب الجلد والعضلات للداخل بين الأضلاع أو أسفل الرقبة مع كل نفس.',
+      'تنفس سريع جدًا أو صوت حشرجة أو أزيز حاد أو توقف لحظي في النفس.',
+      'عدم قدرة الطفل على الكلام أو الرضاعة أو البكاء بسبب ضيق النفس.',
+    ],
+    actionText: 'توجّه لأقرب قسم طوارئ فورًا أو اتصل بالإسعاف.',
+  },
+  {
+    id: 'em-fever',
+    title: 'علامات الخطر مع الحرارة',
+    summary: 'درجة خطورة الحرارة تعتمد بشكل كبير على عمر الطفل والأعراض المصاحبة.',
+    signs: [
+      'أي رضيع أقل من 3 شهور حرارته 38°م أو أعلى (حالة طوارئ فورية).',
+      'حرارة تتجاوز 40°م وتستمر أو حرارة تمتد لأكثر من 3 أيام متواصلة.',
+      'تيبّس في الرقبة أو صداع شديد أو طفح جلدي بنفسجي لا يختفي بالضغط.',
+      'تشنجات حرارية أو خمول شديد وصعوبة في إيقاظ الطفل.',
+    ],
+    actionText: 'لا تنتظر للصباح — راجع الطوارئ أو الطبيب فورًا.',
+  },
+  {
+    id: 'em-dehydration',
+    title: 'علامات الجفاف الشديد',
+    summary: 'يفقد الأطفال السوائل بسرعة مع القيء المستمر أو الإسهال أو الحرارة العالية.',
+    signs: [
+      'للرضع: أقل من 4 حفاضات مبللة خلال 24 ساعة أو جفاف الحفاض لساعات طويلة.',
+      'بكاء بدون دموع مع جفاف وتشقق واضح في الفم والشفتين.',
+      'انخفاض اليافوخ (الجزء اللين أعلى رأس الرضيع).',
+      'رفض تام للسوائل أو قيء مستمر يمنع إبقاء أي سائل في المعدة.',
+    ],
+    actionText: 'راجع الطوارئ فورًا لتعويض السوائل بأمان تحت إشراف طبي.',
+  },
+  {
+    id: 'em-neuro',
+    title: 'تغيّر الوعي أو الحساسية الشديدة',
+    summary: 'أعراض تستدعي تدخلًا طبيًا فوريًا دون أي تأخير.',
+    signs: [
+      'تورم مفاجئ في الوجه أو الشفتين أو اللسان مع صعوبة في التنفس.',
+      'تشنج يحدث لأول مرة أو تشنج يستمر أكثر من 5 دقائق.',
+      'إغماء أو تشوش ذهني أو هبوط مفاجئ وحاد في النشاط.',
+      'إصابة قوية في الرأس أو نزيف لا يتوقف أو حروق شديدة.',
+    ],
+    actionText: 'اتصل بالإسعاف (123) وتوجّه فورًا إلى أقرب مستشفى.',
+  },
+];
+
+export const COMMON_ILLNESSES: CommonIllnessItem[] = [
+  {
+    id: 'ill-fever',
+    title: 'ارتفاع الحرارة',
+    homeCare: [
+      'راقب نشاط الطفل وراحته وليس الرقم فقط؛ إذا كان يلعب ويشرب طبيعيًا فالوضع مطمئن غالبًا.',
+      'أكثر من السوائل الدافئة أو الرضاعة الطبيعية لمنع الجفاف.',
+      'استخدم خافض حرارة مناسب للعمر والوزن الفعلي للطفل (باراسيتامول بعد 3 شهور أو إيبوبروفين بعد 6 شهور حسب إرشاد الطبيب).',
+    ],
+    avoidList: [
+      'يُمنع تمامًا إعطاء الأسبرين للأطفال.',
+      'تجنّب الكمادات بالماء المثلج أو الكحول لأنها تسبب رعشة وترفع الحرارة الداخلية.',
+    ],
+    seeDoctorWhen: 'إذا كان الرضيع أقل من 3 شهور، أو استمرت الحرارة أكثر من 3 أيام أو تجاوزت 40°م.',
+  },
+  {
+    id: 'ill-cough',
+    title: 'الكحة ونزلات البرد',
+    homeCare: [
+      'استخدم نقط أو بخاخ محلول ملحي للأنف مع شفاط الأنف بلطف قبل الرضاعة والنوم.',
+      'شغّل مرطب هواء بارد في الغرفة لتخفيف الكحة الجافة وانسداد الصدر.',
+      'قدّم سوائل دافئة ومريحة للحلق (العسل مسموح فقط بعد عمر سنة كاملة).',
+    ],
+    avoidList: [
+      'يُمنع إعطاء العسل للرضع أقل من سنة واحدة.',
+      'لا يُنصح بأدوية الكحة والبرد المتعددة بدون وصفة طبية للأطفال الصغار.',
+      'المضاد الحيوي لا يعالج نزلات البرد الفيروسية.',
+    ],
+    seeDoctorWhen: 'عند صعوبة أو سرعة التنفس، صوت أزيز، أو استمرار الكحة لأكثر من أسبوعين.',
+  },
+  {
+    id: 'ill-ear',
+    title: 'ألم الأذن',
+    homeCare: [
+      'استخدم مسكنًا مناسبًا للوزن والعمر لتهدئة الألم مؤقتًا.',
+      'ضع كمادة قماش دافئة وجافة على الأذن الخارجية للشعور بالراحة.',
+    ],
+    avoidList: [
+      'تجنّب وضع أي قطرات أو زيوت داخل الأذن دون فحص الطبيب لطبلة الأذن.',
+    ],
+    seeDoctorWhen: 'إذا استمر الألم أكثر من يومين أو خرج أي سائل/صديد من الأذن أو صاحبته حرارة عالية.',
+  },
+  {
+    id: 'ill-diarrhea',
+    title: 'الإسهال البسيط',
+    homeCare: [
+      'قدّم رشفات صغيرة ومتكررة من محلول معالجة الجفاف (ORS) لتعويض الأملاح والسوائل.',
+      'استمر في الرضاعة الطبيعية أو الصناعية بشكل طبيعي وقدّم أكلًا خفيفًا (أرز، موز، بطاطس مسلوقة، زبادي).',
+      'استخدم كريم حاجز (أكسيد الزنك) بوفرة مع كل تغيير حفاض لمنع التسلخات.',
+    ],
+    avoidList: [
+      'تجنّب العصائر السكرية والمشروبات الغازية لأنها تزيد الإسهال.',
+    ],
+    seeDoctorWhen: 'عند ظهور علامات جفاف، دم أو مخاط في البراز، أو حرارة مرتفعة ومغص شديد.',
+  },
+];
+
+export const SERVICES: ServiceItem[] = [
+  {
+    id: 'general-checkup',
+    orderLabel: '01',
+    title: 'كشف عام ومتابعة أطفال',
+    shortDesc: 'فحص شامل للحرارة، الصدر، الأذن، والحلق مع خطة علاج واضحة وبسيطة للأهل.',
+    durationMinutes: 20,
+    feeEgp: 350,
+    image: heroClinicImg,
+    accentBg: '#E6F7F5',
+    accentColor: '#0D9488',
+    illustrationKey: 'checkup',
+    featured: true,
+  },
+  {
+    id: 'newborn-care',
+    orderLabel: '02',
+    title: 'رعاية حديثي الولادة',
+    shortDesc: 'متابعة الصفراء، الوزن، الرضاعة الطبيعية، وفحص العلامات الحيوية منذ اليوم الأول.',
+    durationMinutes: 25,
+    feeEgp: 400,
+    image: newbornCareImg,
+    accentBg: '#FFF1E8',
+    accentColor: '#F97316',
+    illustrationKey: 'newborn',
+  },
+  {
+    id: 'vaccinations',
+    orderLabel: '03',
+    title: 'التطعيمات الإضافية والمتابعة',
+    shortDesc: 'تجهيز جدول التطعيمات الخاصة بطفلك مع متابعة لطيفة وتذكير قبل كل جرعة.',
+    durationMinutes: 15,
+    feeEgp: 250,
+    image: vaccinationsImg,
+    accentBg: '#EAF4FF',
+    accentColor: '#0284C7',
+    illustrationKey: 'vaccine',
+  },
+  {
+    id: 'growth-tracking',
+    orderLabel: '04',
+    title: 'متابعة النمو والطول والوزن',
+    shortDesc: 'قياس منحنيات النمو العالمية بدقة لمتابعة تطور طفلك الجسدي والحركي.',
+    durationMinutes: 20,
+    feeEgp: 300,
+    image: growthCheckupImg,
+    accentBg: '#FFF9E6',
+    accentColor: '#D97706',
+    illustrationKey: 'growth',
+  },
+  {
+    id: 'nutrition',
+    orderLabel: '05',
+    title: 'تغذية الأطفال والمناعة',
+    shortDesc: 'برنامج غذائي متوازن يناسب عمر طفلك لمعالجة الأنيميا وفقدان الشهية ورفع المناعة.',
+    durationMinutes: 25,
+    feeEgp: 320,
+    accentBg: '#EEF7EE',
+    accentColor: '#15803D',
+    illustrationKey: 'nutrition',
+  },
+  {
+    id: 'urgent-consult',
+    orderLabel: '06',
+    title: 'حالة مستعجلة وسخونية',
+    shortDesc: 'أولوية قصوى في ترتيب الحجز لحالات ارتفاع الحرارة أو ضيق التنفس المفاجئ.',
+    durationMinutes: 20,
+    feeEgp: 420,
+    accentBg: '#FFEFEF',
+    accentColor: '#DC2626',
+    illustrationKey: 'emergency',
+  },
+];
+
+export const PRIORITY_META: Record<
+  PriorityLevel,
+  { label: string; rank: number; textColor: string; subtleBg: string; hint: string }
+> = {
+  urgent: {
+    label: 'أولوية عاجلة',
+    rank: 0,
+    textColor: '#B91C1C',
+    subtleBg: '#FEF2F2',
+    hint: 'يدخل أولًا قبل الحجوزات العادية',
+  },
+  standard: {
+    label: 'أولوية الحجز',
+    rank: 1,
+    textColor: '#0F766E',
+    subtleBg: '#F0FDFA',
+    hint: 'حسب أسبقية تسجيل الموعد',
+  },
+  followup: {
+    label: 'استشارة ومتابعة',
+    rank: 2,
+    textColor: '#0369A1',
+    subtleBg: '#F0F9FF',
+    hint: 'مراجعة تحاليل أو متابعة حالة',
+  },
+};
+
+export function getTodayIso(): string {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+export function isClinicOpenNow(): { isOpen: boolean; label: string } {
+  const now = new Date();
+  const day = now.getDay(); // 5 = Friday
+  if (day === 5) {
+    return { isOpen: false, label: 'مغلق اليوم (الجمعة إجازة أسبوعية)' };
+  }
+  const mins = now.getHours() * 60 + now.getMinutes();
+  const closeMins = day === 4 ? 21 * 60 + 30 : 22 * 60;
+  if (mins >= 16 * 60 && mins <= closeMins) {
+    return { isOpen: true, label: 'مفتوح الآن لاستقبال الحالات' };
+  }
+  if (mins < 16 * 60) {
+    return { isOpen: false, label: 'يفتح اليوم الساعة 4:00 مساءً' };
+  }
+  return { isOpen: false, label: 'انتهت مواعيد اليوم · نفتح غدًا 4:00 م' };
+}
+
+export function isDateFriday(isoDate: string): boolean {
+  const [y, m, d] = isoDate.split('-').map(Number);
+  if (!y || !m || !d) return false;
+  return new Date(y, m - 1, d).getDay() === 5;
+}
+
+export function createInitialBookings(): Booking[] {
+  const today = getTodayIso();
+  const base = Date.now() - 1000 * 60 * 90;
+  return [
+    {
+      id: 'bk-101',
+      childName: 'يوسف محمد علي',
+      childAge: '3 سنوات',
+      parentName: 'محمد علي حسن',
+      phone: '01012345678',
+      serviceId: 'general-checkup',
+      serviceTitle: 'كشف عام ومتابعة أطفال',
+      date: today,
+      appointmentTime: '17:00',
+      priority: 'standard',
+      bookedAt: base,
+      status: 'confirmed',
+      notes: 'كحة خفيفة منذ يومين بدون ارتفاع حرارة',
+      postponeCount: 0,
+    },
+    {
+      id: 'bk-102',
+      childName: 'ليان أحمد محمود',
+      childAge: '8 شهور',
+      parentName: 'سارة إبراهيم',
+      phone: '01198765432',
+      serviceId: 'urgent-consult',
+      serviceTitle: 'حالة مستعجلة وسخونية',
+      date: today,
+      appointmentTime: '16:30',
+      priority: 'urgent',
+      bookedAt: base + 1000 * 60 * 14,
+      status: 'in_room',
+      notes: 'ارتفاع درجة الحرارة إلى 39 درجة منذ الصباح',
+      postponeCount: 0,
+    },
+    {
+      id: 'bk-103',
+      childName: 'آدم كريم سامي',
+      childAge: '5 سنوات',
+      parentName: 'كريم سامي',
+      phone: '01234567890',
+      serviceId: 'growth-tracking',
+      serviceTitle: 'متابعة النمو والطول والوزن',
+      date: today,
+      appointmentTime: '17:30',
+      priority: 'standard',
+      bookedAt: base + 1000 * 60 * 28,
+      status: 'confirmed',
+      notes: 'متابعة دورية قبل دخول المدرسة',
+      postponeCount: 0,
+    },
+    {
+      id: 'bk-104',
+      childName: 'مريم طارق فؤاد',
+      childAge: '1 شهر',
+      parentName: 'دينا طارق',
+      phone: '01551122334',
+      serviceId: 'newborn-care',
+      serviceTitle: 'رعاية حديثي الولادة',
+      date: today,
+      appointmentTime: '18:00',
+      priority: 'followup',
+      bookedAt: base + 1000 * 60 * 42,
+      status: 'confirmed',
+      notes: 'فحص وزن الأسبوع الرابع ومتابعة الرضاعة',
+      postponeCount: 0,
+    },
+  ];
+}
+
+export function getSampleChildHistory(phone: string): {
+  lastVisit: string;
+  nextVaccineOrFollowup: string;
+  doctorNote: string;
+} | null {
+  const clean = normalizeEgyptianPhone(phone);
+  const map: Record<string, { lastVisit: string; nextVaccineOrFollowup: string; doctorNote: string }> = {
+    '01012345678': {
+      lastVisit: 'قبل 3 أسابيع — فحص صدر وحرارة',
+      nextVaccineOrFollowup: 'جرعة منشّطة للإنفلونزا الموسمية الشهر القادم',
+      doctorNote: 'نمو الطفل طبيعي جدًا ومطابق لمنحنى الوزن والطول لعمره.',
+    },
+    '01198765432': {
+      lastVisit: 'قبل شهر — تطعيم الشهر الثامن',
+      nextVaccineOrFollowup: 'متابعة عمر 9 شهور + فحص هيموجلوبين بسيط',
+      doctorNote: 'يُفضل زيادة السوائل والرضاعة ومراقبة الحرارة كل 4 ساعات.',
+    },
+    '01234567890': {
+      lastVisit: 'قبل شهرين — متابعة تغذية ومناعة',
+      nextVaccineOrFollowup: 'قياس طول ووزن سنوي قبل بداية العام الدراسي',
+      doctorNote: 'استمر على النظام الغذائي الغني بالحديد والفاكهة الطازجة.',
+    },
+  };
+  return map[clean] || null;
+}
+
+export function normalizeEgyptianPhone(raw: string): string {
+  const digits = raw.replace(/\D/g, '');
+  if (digits.startsWith('20') && digits.length === 12) {
+    return '0' + digits.slice(2);
+  }
+  return digits;
+}
+
+export function timeToMinutes(hhmm: string): number {
+  const [hStr, mStr] = hhmm.split(':');
+  const h = Number(hStr);
+  const m = Number(mStr);
+  if (Number.isNaN(h) || Number.isNaN(m)) return 16 * 60;
+  return h * 60 + m;
+}
+
+export function minutesToTime(totalMinutes: number): string {
+  const wrapped = ((totalMinutes % (24 * 60)) + 24 * 60) % (24 * 60);
+  const h = Math.floor(wrapped / 60);
+  const m = wrapped % 60;
+  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+}
+
+export function shiftTime(hhmm: string, deltaMinutes: number): string {
+  return minutesToTime(timeToMinutes(hhmm) + deltaMinutes);
+}
+
+export function formatTimeArabic(hhmm: string): string {
+  const [hStr, mStr] = hhmm.split(':');
+  let h = Number(hStr);
+  const m = Number(mStr);
+  if (Number.isNaN(h) || Number.isNaN(m)) return hhmm;
+  const period = h >= 12 ? 'م' : 'ص';
+  if (h === 0) h = 12;
+  else if (h > 12) h -= 12;
+  return `${h}:${String(m).padStart(2, '0')} ${period}`;
+}
+
+export function getBookedSlotsForDate(bookings: Booking[], date: string): Set<string> {
+  const set = new Set<string>();
+  bookings.forEach((b) => {
+    if (b.date === date && b.status !== 'cancelled' && b.status !== 'completed') {
+      set.add(b.appointmentTime);
+    }
+  });
+  return set;
+}
+
+export function computePriorityQueue(bookings: Booking[]): QueueEntry[] {
+  const active = bookings
+    .filter((b) => b.status !== 'cancelled' && b.status !== 'completed')
+    .slice()
+    .sort((a, b) => {
+      // In-room patient always leads visually
+      if (a.status === 'in_room' && b.status !== 'in_room') return -1;
+      if (b.status === 'in_room' && a.status !== 'in_room') return 1;
+      // Group by date
+      if (a.date !== b.date) return a.date.localeCompare(b.date);
+      // Priority rank (urgent first)
+      const rankDiff = PRIORITY_META[a.priority].rank - PRIORITY_META[b.priority].rank;
+      if (rankDiff !== 0) return rankDiff;
+      // Earliest appointment time
+      const timeDiff = timeToMinutes(a.appointmentTime) - timeToMinutes(b.appointmentTime);
+      if (timeDiff !== 0) return timeDiff;
+      // Tie-breaker: FIFO booking timestamp
+      return a.bookedAt - b.bookedAt;
+    });
+
+  return active.map((entry, idx) => ({
+    ...entry,
+    queueNumber: idx + 1,
+    reminderCallTime: shiftTime(entry.appointmentTime, -60),
+    arriveByTime: shiftTime(entry.appointmentTime, -5),
+  }));
+}
+
+export function buildWhatsappMessage(entry: QueueEntry): string {
+  const lines = [
+    `مرحباً ${entry.parentName}،`,
+    `تم تأكيد حجز الطفل (${entry.childName}) في عيادة ${CLINIC_INFO.doctorFullName} لطب الأطفال.`,
+    ``,
+    `رقم الأولوية في الدور: #${entry.queueNumber}`,
+    `الخدمة: ${entry.serviceTitle}`,
+    `التاريخ: ${entry.date}`,
+    `موعد الكشف المتوقع: ${formatTimeArabic(entry.appointmentTime)}`,
+    `موعد رسالة التذكير الصوتية: ${formatTimeArabic(entry.reminderCallTime)}`,
+    `الحضور المطلوب قبل الموعد بـ 5 دقائق: ${formatTimeArabic(entry.arriveByTime)}`,
+    ``,
+    `لتأجيل أو إلغاء الحجز في أي وقت، أدخل رقم هاتفك (${entry.phone}) على تطبيق العيادة.`,
+    `مع تمنياتنا بالصحة والسعادة لطفلكم.`,
+  ];
+  return lines.join('\n');
+}
+
+export function buildWhatsappUrl(phone: string, message: string): string {
+  const clean = normalizeEgyptianPhone(phone);
+  const e164 = clean.startsWith('0') ? `20${clean.slice(1)}` : clean;
+  return `https://wa.me/${e164}?text=${encodeURIComponent(message)}`;
+}

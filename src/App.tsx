@@ -1,0 +1,460 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { BookingModal } from './components/BookingModal';
+import { ClinicUpdatesSection } from './components/ClinicUpdatesSection';
+import { Footer } from './components/Footer';
+import { Header } from './components/Header';
+import { HeroSection } from './components/HeroSection';
+import { IncomingCallPreview } from './components/IncomingCallPreview';
+import { MedicalGuideSection } from './components/MedicalGuideSection';
+import { OfflineIndicator } from './components/OfflineIndicator';
+import { PatientLookupSection } from './components/PatientLookupSection';
+import { PriorityQueueSection } from './components/PriorityQueueSection';
+import { ReceptionDashboardModal } from './components/ReceptionDashboardModal';
+import { ServicesSection } from './components/ServicesSection';
+import { VoiceReminderSection } from './components/VoiceReminderSection';
+import {
+  computePriorityQueue,
+  createInitialBookings,
+  DEFAULT_ANNOUNCEMENTS,
+  DEFAULT_REMINDER_AUDIO_URL,
+  DEFAULT_SETTINGS,
+  normalizeEgyptianPhone,
+  shiftTime,
+} from './data/clinicData';
+import {
+  Booking,
+  ClinicAnnouncement,
+  ClinicSettings,
+  NotificationPrefs,
+  QueueEntry,
+  ServiceItem,
+  UploadedAudioMeta,
+} from './types/clinic';
+import {
+  clearReminderAudio,
+  loadReminderAudio,
+  saveReminderAudio,
+} from './utils/audioStore';
+import {
+  cancelBookingInGas,
+  createBookingInGas,
+  fetchAllFromGas,
+  isGasConfigured,
+  postponeBookingInGas,
+} from './utils/gasApi';
+import {
+  buildPeriodicReminderBody,
+  loadNotificationPrefs,
+  playSoftReceptionChime,
+  saveNotificationPrefs,
+  showClinicNotification,
+} from './utils/notificationReminder';
+
+const BOOKINGS_STORAGE_KEY = 'radwan_pediatric_bookings_v1';
+const SPEED_STORAGE_KEY = 'radwan_pediatric_audio_speed_v1';
+const SETTINGS_STORAGE_KEY = 'radwan_pediatric_settings_v1';
+const ANNOUNCEMENTS_STORAGE_KEY = 'radwan_pediatric_announcements_v1';
+
+export default function App() {
+  const [bookings, setBookings] = useState<Booking[]>(() => {
+    try {
+      const raw = localStorage.getItem(BOOKINGS_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as Booking[];
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      }
+    } catch {
+      // Fall back to sample seed bookings
+    }
+    return createInitialBookings();
+  });
+
+  const [settings, setSettings] = useState<ClinicSettings>(() => {
+    try {
+      const raw = localStorage.getItem(SETTINGS_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as ClinicSettings;
+        if (parsed && typeof parsed.bookingOpen === 'boolean') return parsed;
+      }
+    } catch {
+      // Use defaults
+    }
+    return DEFAULT_SETTINGS;
+  });
+
+  const [announcements, setAnnouncements] = useState<ClinicAnnouncement[]>(() => {
+    try {
+      const raw = localStorage.getItem(ANNOUNCEMENTS_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as ClinicAnnouncement[];
+        if (Array.isArray(parsed)) return parsed;
+      }
+    } catch {
+      // Use defaults
+    }
+    return DEFAULT_ANNOUNCEMENTS;
+  });
+
+  const [notifPrefs, setNotifPrefs] = useState<NotificationPrefs>(() =>
+    loadNotificationPrefs()
+  );
+
+  const [bookingModalOpen, setBookingModalOpen] = useState(false);
+  const [dashboardOpen, setDashboardOpen] = useState(false);
+  const [selectedServiceId, setSelectedServiceId] = useState<string | null>(null);
+  const [lookupPhone, setLookupPhone] = useState('');
+
+  // Custom voice reminder audio file (stored in IndexedDB across refreshes)
+  const [audioUrl, setAudioUrl] = useState<string | null>(null);
+  const [audioMeta, setAudioMeta] = useState<UploadedAudioMeta | null>(null);
+  const audioUrlRef = useRef<string | null>(null);
+  const [playbackSpeed, setPlaybackSpeed] = useState<number>(() => {
+    try {
+      const saved = Number(localStorage.getItem(SPEED_STORAGE_KEY));
+      if (!Number.isNaN(saved) && saved >= 0.9 && saved <= 1.6) return saved;
+    } catch {
+      // Ignore storage error
+    }
+    return 1.2;
+  });
+
+  // Incoming call simulation state
+  const [callPreview, setCallPreview] = useState<{
+    isOpen: boolean;
+    childName: string;
+    appointmentTime: string;
+  }>({
+    isOpen: false,
+    childName: 'يوسف محمد علي',
+    appointmentTime: '17:00',
+  });
+
+  // Persist bookings, settings, announcements, and notification preferences
+  useEffect(() => {
+    try {
+      localStorage.setItem(BOOKINGS_STORAGE_KEY, JSON.stringify(bookings));
+    } catch {}
+  }, [bookings]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(settings));
+    } catch {}
+  }, [settings]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(ANNOUNCEMENTS_STORAGE_KEY, JSON.stringify(announcements));
+    } catch {}
+  }, [announcements]);
+
+  useEffect(() => {
+    saveNotificationPrefs(notifPrefs);
+  }, [notifPrefs]);
+
+  useEffect(() => {
+    if (!isGasConfigured()) return;
+    let active = true;
+    fetchAllFromGas()
+      .then((res) => {
+        if (!active || !res) return;
+        if (res.bookings.length > 0) setBookings(res.bookings);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    loadReminderAudio().then(({ blob, meta }) => {
+      if (!active || !blob) return;
+      const nextUrl = URL.createObjectURL(blob);
+      audioUrlRef.current = nextUrl;
+      setAudioUrl(nextUrl);
+      setAudioMeta(meta);
+    });
+    return () => {
+      active = false;
+      if (audioUrlRef.current) URL.revokeObjectURL(audioUrlRef.current);
+    };
+  }, []);
+
+  const priorityQueue = useMemo(() => computePriorityQueue(bookings), [bookings]);
+
+  // Periodic mobile/browser booking notification loop (every 15 / 30 / 60 min)
+  useEffect(() => {
+    if (!notifPrefs.enabled || !notifPrefs.phone) return;
+    const ms = notifPrefs.intervalMinutes * 60 * 1000;
+    const timer = window.setInterval(() => {
+      const targetPhone = normalizeEgyptianPhone(notifPrefs.phone);
+      const match = priorityQueue.find(
+        (q) => normalizeEgyptianPhone(q.phone) === targetPhone
+      );
+      if (!match) return;
+      const inRoom = priorityQueue.find((q) => q.status === 'in_room');
+      const body = buildPeriodicReminderBody(
+        match,
+        inRoom?.queueNumber ?? null,
+        notifPrefs.intervalMinutes
+      );
+      showClinicNotification('تذكير دوري — عيادة د. رضوان', body);
+    }, ms);
+    return () => window.clearInterval(timer);
+  }, [notifPrefs, priorityQueue]);
+
+  const handleOpenBooking = (service?: ServiceItem) => {
+    setSelectedServiceId(service?.id || null);
+    setBookingModalOpen(true);
+  };
+
+  const handleCreateBooking = (
+    payload: Omit<Booking, 'id' | 'bookedAt' | 'status' | 'postponeCount'>
+  ): QueueEntry => {
+    const newBooking: Booking = {
+      ...payload,
+      id: `bk-${Date.now()}`,
+      bookedAt: Date.now(),
+      status: 'confirmed',
+      postponeCount: 0,
+    };
+    const nextList = [...bookings, newBooking];
+    setBookings(nextList);
+    setLookupPhone(newBooking.phone);
+    playSoftReceptionChime();
+
+    if (isGasConfigured()) {
+      createBookingInGas(payload)
+        .then((res) => {
+          if (res.bookings && Array.isArray(res.bookings)) setBookings(res.bookings);
+        })
+        .catch(() => {});
+    }
+
+    const updatedQueue = computePriorityQueue(nextList);
+    return (
+      updatedQueue.find((q) => q.id === newBooking.id) || {
+        ...newBooking,
+        queueNumber: updatedQueue.length,
+        reminderCallTime: shiftTime(newBooking.appointmentTime, -60),
+        arriveByTime: shiftTime(newBooking.appointmentTime, -5),
+      }
+    );
+  };
+
+  const handlePostponeBooking = (id: string, deltaMinutes: number) => {
+    setBookings((prev) =>
+      prev.map((b) =>
+        b.id === id
+          ? {
+              ...b,
+              appointmentTime: shiftTime(b.appointmentTime, deltaMinutes),
+              status: 'postponed',
+              postponeCount: b.postponeCount + 1,
+            }
+          : b
+      )
+    );
+    if (isGasConfigured()) {
+      postponeBookingInGas(id, deltaMinutes)
+        .then((res) => {
+          if (res.bookings && Array.isArray(res.bookings)) setBookings(res.bookings);
+        })
+        .catch(() => {});
+    }
+  };
+
+  const handleCancelBooking = (id: string) => {
+    setBookings((prev) =>
+      prev.map((b) => (b.id === id ? { ...b, status: 'cancelled' } : b))
+    );
+    if (isGasConfigured()) {
+      cancelBookingInGas(id)
+        .then((res) => {
+          if (res.bookings && Array.isArray(res.bookings)) setBookings(res.bookings);
+        })
+        .catch(() => {});
+    }
+  };
+
+  const handleMarkInRoom = (id: string) => {
+    setBookings((prev) =>
+      prev.map((b) => {
+        if (b.id === id) return { ...b, status: 'in_room' };
+        if (b.status === 'in_room') return { ...b, status: 'confirmed' };
+        return b;
+      })
+    );
+    playSoftReceptionChime();
+  };
+
+  const handleMarkCompleted = (id: string) => {
+    setBookings((prev) =>
+      prev.map((b) => (b.id === id ? { ...b, status: 'completed' } : b))
+    );
+  };
+
+  const handleCallNext = () => {
+    const current = priorityQueue.find((q) => q.status === 'in_room');
+    const nextWaiting = priorityQueue.find((q) => q.status !== 'in_room');
+    setBookings((prev) =>
+      prev.map((b) => {
+        if (current && b.id === current.id) return { ...b, status: 'completed' };
+        if (nextWaiting && b.id === nextWaiting.id) return { ...b, status: 'in_room' };
+        return b;
+      })
+    );
+    playSoftReceptionChime();
+  };
+
+  const handleAddAnnouncement = (ann: Omit<ClinicAnnouncement, 'id' | 'dateLabel'>) => {
+    const created: ClinicAnnouncement = {
+      ...ann,
+      id: `ann-${Date.now()}`,
+      dateLabel: 'منشور الآن',
+    };
+    setAnnouncements((prev) => [created, ...prev]);
+  };
+
+  const handleDeleteAnnouncement = (id: string) => {
+    setAnnouncements((prev) => prev.filter((a) => a.id !== id));
+  };
+
+  const activeAudioUrl = audioUrl || DEFAULT_REMINDER_AUDIO_URL;
+
+  const handleSpeedChange = (nextSpeed: number) => {
+    setPlaybackSpeed(nextSpeed);
+    try {
+      localStorage.setItem(SPEED_STORAGE_KEY, String(nextSpeed));
+    } catch {}
+  };
+
+  const handleUploadAudio = async (file: File) => {
+    if (audioUrlRef.current) URL.revokeObjectURL(audioUrlRef.current);
+    const nextUrl = URL.createObjectURL(file);
+    audioUrlRef.current = nextUrl;
+    setAudioUrl(nextUrl);
+    const meta = await saveReminderAudio(file);
+    setAudioMeta(meta);
+  };
+
+  const handleRemoveAudio = async () => {
+    if (audioUrlRef.current) {
+      URL.revokeObjectURL(audioUrlRef.current);
+      audioUrlRef.current = null;
+    }
+    setAudioUrl(null);
+    setAudioMeta(null);
+    await clearReminderAudio();
+  };
+
+  const jumpToLookup = (prefillPhone?: string) => {
+    if (prefillPhone) setLookupPhone(prefillPhone);
+    const el = document.getElementById('my-booking');
+    if (el) el.scrollIntoView({ behavior: 'smooth' });
+  };
+
+  const openCallSimulation = (childName?: string, appointmentTime?: string) => {
+    const fallback = priorityQueue[0];
+    setCallPreview({
+      isOpen: true,
+      childName: childName || fallback?.childName || 'يوسف محمد علي',
+      appointmentTime: appointmentTime || fallback?.appointmentTime || '17:00',
+    });
+  };
+
+  return (
+    <div className="min-h-screen bg-[#F6FBFF] text-[#0F2942] overflow-x-clip">
+      <Header onOpenBooking={() => handleOpenBooking()} />
+
+      <main>
+        <HeroSection
+          onOpenBooking={() => handleOpenBooking()}
+          onJumpToLookup={() => jumpToLookup()}
+          onTriggerDemoCall={() => openCallSimulation()}
+          totalActiveToday={priorityQueue.length}
+        />
+
+        <ServicesSection onSelectService={(srv) => handleOpenBooking(srv)} />
+
+        <PriorityQueueSection
+          queue={priorityQueue}
+          bookingOpen={settings.bookingOpen}
+          onOpenBooking={() => handleOpenBooking()}
+          onQuickLookup={(phone) => jumpToLookup(phone)}
+          onOpenDashboard={() => setDashboardOpen(true)}
+        />
+
+        <VoiceReminderSection
+          audioUrl={activeAudioUrl}
+          audioMeta={audioMeta}
+          playbackSpeed={playbackSpeed}
+          onPlaybackSpeedChange={handleSpeedChange}
+          onUploadAudio={handleUploadAudio}
+          onRemoveAudio={handleRemoveAudio}
+          onSimulateCall={() => openCallSimulation()}
+        />
+
+        <ClinicUpdatesSection announcements={announcements} />
+
+        <MedicalGuideSection />
+
+        <PatientLookupSection
+          allBookings={bookings}
+          queue={priorityQueue}
+          lookupPhone={lookupPhone}
+          notifPrefs={notifPrefs}
+          onUpdateNotifPrefs={setNotifPrefs}
+          onLookupPhoneChange={setLookupPhone}
+          onPostponeBooking={handlePostponeBooking}
+          onCancelBooking={handleCancelBooking}
+          onSimulateCallFor={(name, time) => openCallSimulation(name, time)}
+          onOpenBooking={() => handleOpenBooking()}
+        />
+      </main>
+
+      <Footer onOpenDashboard={() => setDashboardOpen(true)} />
+
+      <BookingModal
+        isOpen={bookingModalOpen}
+        initialServiceId={selectedServiceId}
+        allBookings={bookings}
+        settings={settings}
+        onClose={() => setBookingModalOpen(false)}
+        onCreateBooking={handleCreateBooking}
+        onSimulateCallFor={(name, time) => openCallSimulation(name, time)}
+        onOpenLookup={(phone) => jumpToLookup(phone)}
+      />
+
+      <ReceptionDashboardModal
+        isOpen={dashboardOpen}
+        onClose={() => setDashboardOpen(false)}
+        queue={priorityQueue}
+        allBookings={bookings}
+        settings={settings}
+        announcements={announcements}
+        onUpdateSettings={setSettings}
+        onCallNext={handleCallNext}
+        onMarkInRoom={handleMarkInRoom}
+        onMarkCompleted={handleMarkCompleted}
+        onPostpone={handlePostponeBooking}
+        onCancel={handleCancelBooking}
+        onAddAnnouncement={handleAddAnnouncement}
+        onDeleteAnnouncement={handleDeleteAnnouncement}
+      />
+
+      <IncomingCallPreview
+        isOpen={callPreview.isOpen}
+        childName={callPreview.childName}
+        appointmentTime={callPreview.appointmentTime}
+        audioUrl={activeAudioUrl}
+        playbackSpeed={playbackSpeed}
+        hasCustomAudio={Boolean(audioMeta)}
+        onClose={() => setCallPreview((prev) => ({ ...prev, isOpen: false }))}
+      />
+
+      <OfflineIndicator />
+    </div>
+  );
+}
