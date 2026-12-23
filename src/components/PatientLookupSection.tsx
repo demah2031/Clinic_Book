@@ -37,7 +37,11 @@ interface PatientLookupSectionProps {
   onLookupPhoneChange: (val: string) => void;
   onPostponeBooking: (id: string, deltaMinutes: number) => void;
   onCancelBooking: (id: string) => void;
-  onSimulateCallFor: (childName: string, appointmentTime: string) => void;
+  onSimulateCallFor: (
+    childName: string,
+    appointmentTime: string,
+    appointmentDate?: string
+  ) => void;
   onOpenBooking: () => void;
 }
 
@@ -389,7 +393,7 @@ export function PatientLookupSection({
                           <button
                             type="button"
                             onClick={() =>
-                              onSimulateCallFor(entry.childName, entry.appointmentTime)
+                              onSimulateCallFor(entry.childName, entry.appointmentTime, entry.date)
                             }
                             className="inline-flex items-center gap-1.5 rounded-xl bg-[#FFF1E8] px-3.5 py-2 text-xs font-bold text-[#EA580C] hover:bg-[#FFE4D1] transition-colors cursor-pointer"
                           >

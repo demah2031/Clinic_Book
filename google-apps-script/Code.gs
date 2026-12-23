@@ -238,6 +238,29 @@ function doPost(e) {
       const dateStr = sanitizeCell(body.date || formatDateCell(new Date()));
       const timeStr = sanitizeCell(body.appointmentTime || '18:00').slice(0, 5);
 
+      // Server-side working hours validation
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr) || !/^\d{2}:\d{2}$/.test(timeStr)) {
+        return jsonResponse({ ok: false, error: 'صيغة التاريخ أو الوقت غير صالحة' });
+      }
+      const dateParts = dateStr.split('-').map(Number);
+      const targetDay = new Date(dateParts[0], dateParts[1] - 1, dateParts[2]).getDay();
+      if (targetDay === 5) {
+        return jsonResponse({ ok: false, error: 'يوم الجمعة إجازة أسبوعية للعيادة' });
+      }
+      const now = new Date();
+      const todayStr = formatDateCell(now);
+      if (dateStr < todayStr) {
+        return jsonResponse({ ok: false, error: 'لا يمكن الحجز في تاريخ سابق' });
+      }
+      const slotMins = timeToMinutes(timeStr);
+      const lastSlotMins = targetDay === 4 ? 21 * 60 : 21 * 60 + 30;
+      if (slotMins < 16 * 60 || slotMins > lastSlotMins || slotMins % 30 !== 0) {
+        return jsonResponse({ ok: false, error: 'الوقت المختار خارج أوقات عمل العيادة' });
+      }
+      if (dateStr === todayStr && slotMins <= now.getHours() * 60 + now.getMinutes() + 10) {
+        return jsonResponse({ ok: false, error: 'انتهى وقت هذا الموعد لليوم' });
+      }
+
       // Server-side conflict check & max 2 active bookings per phone per date
       const existingRows = readAllRows();
       const slotTaken = existingRows.some(function (r) {

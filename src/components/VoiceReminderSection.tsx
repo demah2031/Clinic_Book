@@ -172,6 +172,9 @@ export function VoiceReminderSection({
                 <p className="font-display text-lg sm:text-xl font-bold leading-relaxed text-[#0F2942]">
                   "{CLINIC_INFO.voiceReminderScript}"
                 </p>
+                <p className="mt-2.5 text-xs text-[#4A6580]">
+                  ملاحظة: هذا التسجيل الثابت مخصص للمكالمة المجدولة قبل الموعد بساعة فقط (55–65 دقيقة قبل الكشف)، بينما يعرض لك زر «تجربة التذكير» الوقت المتبقي الفعلي لموعد كل حجز.
+                </p>
               </div>
 
               {/* Waveform Player Row */}

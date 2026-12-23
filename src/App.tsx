@@ -123,6 +123,7 @@ export default function App() {
     isOpen: boolean;
     childName: string;
     appointmentTime: string;
+    appointmentDate?: string;
   }>({
     isOpen: false,
     childName: 'يوسف محمد علي',
@@ -355,12 +356,17 @@ export default function App() {
     if (el) el.scrollIntoView({ behavior: 'smooth' });
   };
 
-  const openCallSimulation = (childName?: string, appointmentTime?: string) => {
+  const openCallSimulation = (
+    childName?: string,
+    appointmentTime?: string,
+    appointmentDate?: string
+  ) => {
     const fallback = priorityQueue[0];
     setCallPreview({
       isOpen: true,
       childName: childName || fallback?.childName || 'يوسف محمد علي',
       appointmentTime: appointmentTime || fallback?.appointmentTime || '17:00',
+      appointmentDate: appointmentDate || fallback?.date,
     });
   };
 
@@ -409,7 +415,7 @@ export default function App() {
           onLookupPhoneChange={setLookupPhone}
           onPostponeBooking={handlePostponeBooking}
           onCancelBooking={handleCancelBooking}
-          onSimulateCallFor={(name, time) => openCallSimulation(name, time)}
+          onSimulateCallFor={(name, time, date) => openCallSimulation(name, time, date)}
           onOpenBooking={() => handleOpenBooking()}
         />
       </main>
@@ -423,7 +429,7 @@ export default function App() {
         settings={settings}
         onClose={() => setBookingModalOpen(false)}
         onCreateBooking={handleCreateBooking}
-        onSimulateCallFor={(name, time) => openCallSimulation(name, time)}
+        onSimulateCallFor={(name, time, date) => openCallSimulation(name, time, date)}
         onOpenLookup={(phone) => jumpToLookup(phone)}
       />
 
@@ -448,6 +454,7 @@ export default function App() {
         isOpen={callPreview.isOpen}
         childName={callPreview.childName}
         appointmentTime={callPreview.appointmentTime}
+        appointmentDate={callPreview.appointmentDate}
         audioUrl={activeAudioUrl}
         playbackSpeed={playbackSpeed}
         hasCustomAudio={Boolean(audioMeta)}

@@ -1,11 +1,18 @@
 import { useEffect, useRef, useState } from 'react';
 import { Phone, PhoneOff, Volume2, X } from 'lucide-react';
-import { CLINIC_INFO, formatTimeArabic } from '../data/clinicData';
+import {
+  CLINIC_INFO,
+  formatTimeArabic,
+  getRemainingTimeArabic,
+  getTodayIso,
+  shiftTime,
+} from '../data/clinicData';
 
 interface IncomingCallPreviewProps {
   isOpen: boolean;
   childName: string;
   appointmentTime: string;
+  appointmentDate?: string;
   audioUrl: string | null;
   playbackSpeed: number;
   hasCustomAudio: boolean;
@@ -16,6 +23,7 @@ export function IncomingCallPreview({
   isOpen,
   childName,
   appointmentTime,
+  appointmentDate,
   audioUrl,
   playbackSpeed,
   hasCustomAudio,
@@ -23,19 +31,51 @@ export function IncomingCallPreview({
 }: IncomingCallPreviewProps) {
   const [phase, setPhase] = useState<'ringing' | 'answered'>('ringing');
   const [elapsedSec, setElapsedSec] = useState(0);
+  const [mode, setMode] = useState<'fixed_1h' | 'dynamic'>('fixed_1h');
   const audioRef = useRef<HTMLAudioElement | null>(null);
+
+  const effectiveDate = appointmentDate || getTodayIso();
+  const remaining = getRemainingTimeArabic(effectiveDate, appointmentTime);
+  const reminderCallTime = shiftTime(appointmentTime, -60);
+
+  const stopAllAudio = () => {
+    if (audioRef.current) {
+      audioRef.current.pause();
+    }
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      window.speechSynthesis.cancel();
+    }
+  };
+
+  const playForMode = (targetMode: 'fixed_1h' | 'dynamic') => {
+    stopAllAudio();
+    if (targetMode === 'fixed_1h' && audioUrl && audioRef.current) {
+      audioRef.current.currentTime = 0;
+      audioRef.current.playbackRate = playbackSpeed;
+      audioRef.current.preservesPitch = true;
+      audioRef.current.play().catch(() => {});
+      return;
+    }
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      const sentence =
+        targetMode === 'dynamic' ? remaining.spokenSentence : CLINIC_INFO.voiceReminderScript;
+      const utter = new SpeechSynthesisUtterance(sentence);
+      utter.lang = 'ar-EG';
+      utter.rate = playbackSpeed;
+      window.speechSynthesis.speak(utter);
+    }
+  };
 
   useEffect(() => {
     if (!isOpen) {
-      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-        window.speechSynthesis.cancel();
-      }
+      stopAllAudio();
       setPhase('ringing');
       setElapsedSec(0);
       return;
     }
     setPhase('ringing');
     setElapsedSec(0);
+    setMode('fixed_1h');
   }, [isOpen]);
 
   useEffect(() => {
@@ -48,29 +88,18 @@ export function IncomingCallPreview({
 
   const handleAnswer = () => {
     setPhase('answered');
-    if (audioUrl && audioRef.current) {
-      audioRef.current.currentTime = 0;
-      audioRef.current.playbackRate = playbackSpeed;
-      audioRef.current.preservesPitch = true;
-      audioRef.current.play().catch(() => {});
-      return;
-    }
-    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-      window.speechSynthesis.cancel();
-      const utter = new SpeechSynthesisUtterance(CLINIC_INFO.voiceReminderScript);
-      utter.lang = 'ar-EG';
-      utter.rate = playbackSpeed;
-      window.speechSynthesis.speak(utter);
+    playForMode(mode);
+  };
+
+  const handleSwitchMode = (nextMode: 'fixed_1h' | 'dynamic') => {
+    setMode(nextMode);
+    if (phase === 'answered') {
+      playForMode(nextMode);
     }
   };
 
   const handleHangup = () => {
-    if (audioRef.current) {
-      audioRef.current.pause();
-    }
-    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-      window.speechSynthesis.cancel();
-    }
+    stopAllAudio();
     onClose();
   };
 
@@ -121,12 +150,41 @@ export function IncomingCallPreview({
         </div>
 
         <h3 className="font-display text-2xl font-extrabold">{CLINIC_INFO.brandShort}</h3>
-        <p className="mt-1 text-sm text-white/80">
-          تذكير بكشف {childName} · {formatTimeArabic(appointmentTime)}
+        <p className="mt-1 text-sm text-white/80 tabular-nums">
+          تذكير بكشف {childName} · {effectiveDate} · {formatTimeArabic(appointmentTime)}
+        </p>
+        <p className="mt-2 inline-flex items-center rounded-full bg-white/12 px-3 py-1 text-xs font-bold text-[#99F6E4] tabular-nums">
+          {remaining.text}
         </p>
 
+        {/* Playback Mode Toggle */}
+        <div className="mt-4 grid grid-cols-2 gap-1 rounded-2xl bg-white/10 p-1 text-[11px] font-bold">
+          <button
+            type="button"
+            onClick={() => handleSwitchMode('fixed_1h')}
+            className={`rounded-xl py-2 px-2 transition-colors cursor-pointer ${
+              mode === 'fixed_1h'
+                ? 'bg-[#0D9488] text-white shadow-sm'
+                : 'text-white/75 hover:text-white'
+            }`}
+          >
+            تسجيل قبل ساعة
+          </button>
+          <button
+            type="button"
+            onClick={() => handleSwitchMode('dynamic')}
+            className={`rounded-xl py-2 px-2 transition-colors cursor-pointer ${
+              mode === 'dynamic'
+                ? 'bg-[#F97316] text-white shadow-sm'
+                : 'text-white/75 hover:text-white'
+            }`}
+          >
+            الوقت المتبقي الفعلي
+          </button>
+        </div>
+
         {phase === 'answered' ? (
-          <div className="mt-6 space-y-4">
+          <div className="mt-5 space-y-4">
             <p className="font-mono text-lg font-bold text-[#FDE68A] tabular-nums">
               {formattedElapsed}
             </p>
@@ -140,17 +198,21 @@ export function IncomingCallPreview({
               ))}
             </div>
             <div className="rounded-2xl bg-white/10 p-4 text-sm leading-relaxed text-white/95">
-              "{CLINIC_INFO.voiceReminderScript}"
+              "{mode === 'dynamic' ? remaining.spokenSentence : CLINIC_INFO.voiceReminderScript}"
             </div>
-            <p className="text-[11px] text-white/65">
-              {hasCustomAudio
-                ? 'يتم تشغيل ملف الصوت البديل الذي قمت برفعه.'
-                : 'يتم تشغيل التسجيل الصوتي المعتمد لعيادة د. رضوان.'}
+            <p className="text-[11px] text-white/70 leading-relaxed tabular-nums">
+              {mode === 'dynamic'
+                ? 'يتم نطق الرسالة بالوقت المتبقي الفعلي حتى موعد الكشف عبر المتصفح.'
+                : hasCustomAudio
+                ? `ملف الصوت البديل — مجدول للإرسال الساعة ${formatTimeArabic(reminderCallTime)} (قبل الموعد بساعة).`
+                : `التسجيل المعتمد — مجدول للاتصال الساعة ${formatTimeArabic(reminderCallTime)} (قبل الموعد بساعة فقط).`}
             </p>
           </div>
         ) : (
-          <p className="mt-5 text-sm text-white/75">
-            اضغط "رد على الاتصال" للاستماع إلى الرسالة الصوتية التي ستصل للمريض.
+          <p className="mt-4 text-xs leading-relaxed text-white/75 tabular-nums">
+            {mode === 'fixed_1h'
+              ? `هذا التسجيل مخصص للمكالمة المجدولة قبل الموعد بساعة (${formatTimeArabic(reminderCallTime)}). اضغط "رد" للتجربة أو بدّل إلى "الوقت المتبقي الفعلي".`
+              : 'سيتم نطق رسالة صوتية ديناميكية توضح الوقت المتبقي الفعلي من الآن حتى موعد الكشف.'}
           </p>
         )}
 

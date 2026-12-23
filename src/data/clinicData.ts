@@ -338,6 +338,160 @@ export function isDateFriday(isoDate: string): boolean {
   return new Date(y, m - 1, d).getDay() === 5;
 }
 
+export function getWorkingHoursForDate(isoDate: string): {
+  isClosed: boolean;
+  openMinutes: number;
+  lastSlotMinutes: number;
+  closeMinutes: number;
+  slots: string[];
+} {
+  const [y, m, d] = isoDate.split('-').map(Number);
+  if (!y || !m || !d) {
+    return {
+      isClosed: false,
+      openMinutes: 16 * 60,
+      lastSlotMinutes: 21 * 60 + 30,
+      closeMinutes: 22 * 60,
+      slots: TIME_SLOTS,
+    };
+  }
+  const day = new Date(y, m - 1, d).getDay();
+  if (day === 5) {
+    return { isClosed: true, openMinutes: 0, lastSlotMinutes: 0, closeMinutes: 0, slots: [] };
+  }
+  // Thursday closes at 21:30 (last booking slot 21:00)
+  const isThursday = day === 4;
+  const closeMinutes = isThursday ? 21 * 60 + 30 : 22 * 60;
+  const lastSlotMinutes = isThursday ? 21 * 60 : 21 * 60 + 30;
+  const slots = TIME_SLOTS.filter((slot) => timeToMinutes(slot) <= lastSlotMinutes);
+  return {
+    isClosed: false,
+    openMinutes: 16 * 60,
+    lastSlotMinutes,
+    closeMinutes,
+    slots,
+  };
+}
+
+export function isSlotPastForToday(isoDate: string, slot: string): boolean {
+  if (isoDate !== getTodayIso()) return false;
+  const now = new Date();
+  const nowMinutes = now.getHours() * 60 + now.getMinutes();
+  // Require at least 10 minutes buffer before a slot starts
+  return timeToMinutes(slot) <= nowMinutes + 10;
+}
+
+export function isDatePast(isoDate: string): boolean {
+  return isoDate < getTodayIso();
+}
+
+export function getNextOpenDateIso(fromIso?: string): string {
+  const baseStr = fromIso || getTodayIso();
+  const [y, m, d] = baseStr.split('-').map(Number);
+  const dt = new Date(y, m - 1, d);
+  for (let i = 0; i < 7; i++) {
+    const iso = `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(
+      dt.getDate()
+    ).padStart(2, '0')}`;
+    const info = getWorkingHoursForDate(iso);
+    const hasOpenSlot = !info.isClosed && info.slots.some((s) => !isSlotPastForToday(iso, s));
+    if (hasOpenSlot) return iso;
+    dt.setDate(dt.getDate() + 1);
+  }
+  return getTodayIso();
+}
+
+export function getRemainingTimeArabic(isoDate: string, hhmm: string): {
+  diffMinutes: number;
+  text: string;
+  spokenSentence: string;
+} {
+  const [y, m, d] = (isoDate || getTodayIso()).split('-').map(Number);
+  const [h, min] = hhmm.split(':').map(Number);
+  const target = new Date(y, (m || 1) - 1, d || 1, h || 17, min || 0, 0);
+  const now = new Date();
+  const diffMinutes = Math.round((target.getTime() - now.getTime()) / 60000);
+
+  if (diffMinutes <= 0) {
+    return {
+      diffMinutes,
+      text: 'حان موعد الكشف أو مر وقته',
+      spokenSentence:
+        'أهلاً بحضرتك من عيادة الدكتور رضوان السيد رضوان لطب الأطفال. موعد كشف بطلنا الصغير الآن أو أوشك على البدء، يرجى التوجه للاستقبال فور وصولك.',
+    };
+  }
+  if (diffMinutes <= 65 && diffMinutes >= 50) {
+    return {
+      diffMinutes,
+      text: 'متبقي ساعة واحدة تقريبًا',
+      spokenSentence: CLINIC_INFO.voiceReminderScript,
+    };
+  }
+  const hours = Math.floor(diffMinutes / 60);
+  const remMins = diffMinutes % 60;
+  let timePhrase = '';
+  if (hours === 0) {
+    timePhrase = `${remMins} دقيقة`;
+  } else if (hours === 1) {
+    timePhrase = remMins > 0 ? `ساعة و${remMins} دقيقة` : 'ساعة واحدة';
+  } else if (hours === 2) {
+    timePhrase = remMins > 0 ? `ساعتان و${remMins} دقيقة` : 'ساعتين';
+  } else {
+    timePhrase = remMins > 0 ? `${hours} ساعات و${remMins} دقيقة` : `${hours} ساعات`;
+  }
+  return {
+    diffMinutes,
+    text: `متبقي ${timePhrase}`,
+    spokenSentence: `أهلاً بحضرتك من عيادة الدكتور رضوان السيد رضوان لطب الأطفال. حبينا نفكر حضرتك إنه متبقي ${timePhrase} على ميعاد كشف بطلنا الصغير الساعة ${formatTimeArabic(hhmm)}. من فضلك استعد بهدوء، ويا ريت تشرفنا قبل ميعادك بخمس دقايق علشان يدخل في دوره براحة ومن غير أي انتظار.`,
+  };
+}
+
+export function exportBookingsToCsv(bookings: Booking[]): void {
+  const headers = [
+    'رقم الحجز',
+    'اسم الطفل',
+    'عمر الطفل',
+    'اسم ولي الأمر',
+    'رقم الهاتف',
+    'الخدمة',
+    'التاريخ',
+    'موعد الكشف',
+    'الأولوية',
+    'الحالة',
+    'ملاحظات',
+  ];
+  const escape = (val: unknown) => {
+    const s = String(val ?? '').replace(/"/g, '""');
+    return `"${s}"`;
+  };
+  const rows = bookings.map((b) => [
+    b.id,
+    b.childName,
+    b.childAge,
+    b.parentName,
+    `'${b.phone}`,
+    b.serviceTitle,
+    b.date,
+    formatTimeArabic(b.appointmentTime),
+    PRIORITY_META[b.priority]?.label || b.priority,
+    b.status,
+    b.notes || '',
+  ]);
+  // Add UTF-8 BOM so Microsoft Excel displays Arabic cleanly without garbled text
+  const csv =
+    '\uFEFF' +
+    [headers.map(escape).join(','), ...rows.map((r) => r.map(escape).join(','))].join('\n');
+  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `حجوزات-عيادة-د-رضوان-${getTodayIso()}.csv`;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+}
+
 export function createInitialBookings(): Booking[] {
   const today = getTodayIso();
   const base = Date.now() - 1000 * 60 * 90;

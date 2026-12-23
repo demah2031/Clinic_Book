@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import {
   CheckCircle2,
+  Download,
   Lock,
   Megaphone,
   Play,
@@ -11,6 +12,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import {
+  exportBookingsToCsv,
   formatTimeArabic,
   PRIORITY_META,
 } from '../data/clinicData';
@@ -221,16 +223,26 @@ export function ReceptionDashboardModal({
                 </button>
               </div>
 
-              {tab === 'queue' && queue.length > 0 && (
+              <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
-                  onClick={onCallNext}
-                  className="inline-flex items-center gap-2 rounded-full bg-[#0D9488] px-5 py-2.5 text-xs sm:text-sm font-bold text-white shadow-sm hover:bg-[#0F766E] transition-colors cursor-pointer"
+                  onClick={() => exportBookingsToCsv(allBookings)}
+                  className="inline-flex items-center gap-2 rounded-full border border-[#0D9488]/30 bg-[#F0FDFA] px-4 py-2.5 text-xs sm:text-sm font-bold text-[#0F766E] hover:bg-[#CCFBF1] transition-colors cursor-pointer"
                 >
-                  <Play className="h-4 w-4" />
-                  <span>استدعاء الدور التالي</span>
+                  <Download className="h-4 w-4" />
+                  <span>تصدير إلى Excel (CSV)</span>
                 </button>
-              )}
+                {tab === 'queue' && queue.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={onCallNext}
+                    className="inline-flex items-center gap-2 rounded-full bg-[#0D9488] px-5 py-2.5 text-xs sm:text-sm font-bold text-white shadow-sm hover:bg-[#0F766E] transition-colors cursor-pointer"
+                  >
+                    <Play className="h-4 w-4" />
+                    <span>استدعاء الدور التالي</span>
+                  </button>
+                )}
+              </div>
             </div>
 
             {tab === 'queue' && (

@@ -12,12 +12,14 @@ import {
   buildWhatsappUrl,
   formatTimeArabic,
   getBookedSlotsForDate,
+  getNextOpenDateIso,
   getTodayIso,
-  isDateFriday,
+  getWorkingHoursForDate,
+  isDatePast,
+  isSlotPastForToday,
   normalizeEgyptianPhone,
   PRIORITY_META,
   SERVICES,
-  TIME_SLOTS,
 } from '../data/clinicData';
 import {
   Booking,
@@ -35,7 +37,11 @@ interface BookingModalProps {
   onCreateBooking: (
     booking: Omit<Booking, 'id' | 'bookedAt' | 'status' | 'postponeCount'>
   ) => QueueEntry;
-  onSimulateCallFor: (childName: string, appointmentTime: string) => void;
+  onSimulateCallFor: (
+    childName: string,
+    appointmentTime: string,
+    appointmentDate?: string
+  ) => void;
   onOpenLookup: (phone: string) => void;
 }
 
@@ -54,8 +60,8 @@ export function BookingModal({
   const [parentName, setParentName] = useState('');
   const [phone, setPhone] = useState('');
   const [serviceId, setServiceId] = useState(SERVICES[0].id);
-  const [date, setDate] = useState(getTodayIso());
-  const [appointmentTime, setAppointmentTime] = useState(TIME_SLOTS[0]);
+  const [date, setDate] = useState(() => getNextOpenDateIso());
+  const [appointmentTime, setAppointmentTime] = useState('16:00');
   const [priority, setPriority] = useState<PriorityLevel>('standard');
   const [notes, setNotes] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -65,6 +71,16 @@ export function BookingModal({
   const bookedSlots = useMemo(
     () => getBookedSlotsForDate(allBookings, date),
     [allBookings, date]
+  );
+
+  const dayHours = useMemo(() => getWorkingHoursForDate(date), [date]);
+
+  const availableSlots = useMemo(
+    () =>
+      dayHours.slots.filter(
+        (s) => !bookedSlots.has(s) && !isSlotPastForToday(date, s)
+      ),
+    [dayHours, bookedSlots, date]
   );
 
   const activeForDateCount = useMemo(
@@ -80,22 +96,33 @@ export function BookingModal({
     setError(null);
     setConfirmedEntry(null);
     setCopied(false);
+    setDate(getNextOpenDateIso());
     if (initialServiceId) {
       setServiceId(initialServiceId);
       if (initialServiceId === 'urgent-consult') {
         setPriority('urgent');
       }
     }
-    const firstFree = TIME_SLOTS.find((s) => !bookedSlots.has(s));
-    if (firstFree) setAppointmentTime(firstFree);
-  }, [isOpen, initialServiceId, date, bookedSlots]);
+  }, [isOpen, initialServiceId]);
+
+  useEffect(() => {
+    if (!isOpen || confirmedEntry) return;
+    if (availableSlots.length > 0 && !availableSlots.includes(appointmentTime)) {
+      setAppointmentTime(availableSlots[0]);
+    }
+  }, [isOpen, confirmedEntry, availableSlots, appointmentTime]);
 
   if (!isOpen) return null;
 
   const selectedService = SERVICES.find((s) => s.id === serviceId) || SERVICES[0];
-  const isFridaySelected = isDateFriday(date);
+  const isPastDate = isDatePast(date);
+  const isFridaySelected = dayHours.isClosed;
+  const noSlotsLeftToday =
+    !isPastDate && !isFridaySelected && dayHours.slots.length > 0 && availableSlots.length === 0;
   const isDailyCapReached = activeForDateCount >= settings.dailyCap;
   const isClosedToday = !settings.bookingOpen && date === getTodayIso();
+  const isDateBlocked =
+    isClosedToday || isPastDate || isFridaySelected || isDailyCapReached || noSlotsLeftToday;
 
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault();
@@ -105,8 +132,16 @@ export function BookingModal({
       setError('عذرًا، تم إغلاق استقبال حجوزات اليوم من قبل العيادة. يمكنك اختيار يوم آخر.');
       return;
     }
+    if (isPastDate) {
+      setError('لا يمكن الحجز في تاريخ سابق. يرجى اختيار اليوم أو تاريخ قادم.');
+      return;
+    }
     if (isFridaySelected) {
-      setError('يوم الجمعة إجازة أسبوعية للعيادة. يرجى اختيار يوم آخر.');
+      setError('يوم الجمعة إجازة أسبوعية للعيادة. يرجى اختيار يوم آخر من السبت إلى الخميس.');
+      return;
+    }
+    if (noSlotsLeftToday) {
+      setError('انتهت مواعيد العمل المتاحة لهذا اليوم. يرجى اختيار أقرب يوم متاح.');
       return;
     }
     if (isDailyCapReached) {
@@ -138,6 +173,16 @@ export function BookingModal({
 
     if (phoneActiveSameDate >= 2) {
       setError('لا يمكن تسجيل أكثر من حجزين نشطين لنفس رقم الهاتف في نفس اليوم.');
+      return;
+    }
+
+    if (!dayHours.slots.includes(appointmentTime)) {
+      setError('الوقت المختار خارج أوقات عمل العيادة لهذا اليوم. يرجى اختيار موعد متاح.');
+      return;
+    }
+
+    if (isSlotPastForToday(date, appointmentTime)) {
+      setError('انتهى وقت هذا الموعد لليوم. يرجى اختيار موعد قادم أو يوم آخر.');
       return;
     }
 
@@ -224,11 +269,24 @@ export function BookingModal({
               </div>
             )}
 
-            {(isClosedToday || isFridaySelected) && !error && (
-              <div className="rounded-2xl bg-[#FFFBEB] border border-[#F59E0B]/30 px-4 py-3 text-sm font-bold text-[#92400E]">
-                {isClosedToday
-                  ? 'حجز اليوم مغلق مؤقتًا من العيادة — اختر تاريخًا آخر لإتمام الحجز.'
-                  : 'يوم الجمعة إجازة أسبوعية — اختر يومًا من السبت إلى الخميس.'}
+            {(isClosedToday || isPastDate || isFridaySelected || noSlotsLeftToday) && !error && (
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-[#FFFBEB] border border-[#F59E0B]/30 px-4 py-3 text-sm font-bold text-[#92400E]">
+                <span>
+                  {isClosedToday
+                    ? 'حجز اليوم مغلق مؤقتًا من العيادة — اختر تاريخًا آخر لإتمام الحجز.'
+                    : isPastDate
+                    ? 'لا يمكن الحجز في تاريخ ماضٍ — اختر اليوم أو تاريخًا قادمًا.'
+                    : isFridaySelected
+                    ? 'يوم الجمعة إجازة أسبوعية — اختر يومًا من السبت إلى الخميس.'
+                    : 'انتهت مواعيد العمل المتاحة اليوم — اختر أقرب يوم متاح.'}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setDate(getNextOpenDateIso())}
+                  className="rounded-full bg-[#92400E] px-3.5 py-1.5 text-xs font-bold text-white hover:bg-[#78350F] transition-colors whitespace-nowrap cursor-pointer"
+                >
+                  اختر أقرب يوم متاح
+                </button>
               </div>
             )}
 
@@ -313,8 +371,12 @@ export function BookingModal({
                 </label>
                 <input
                   type="date"
+                  min={getTodayIso()}
                   value={date}
-                  onChange={(e) => setDate(e.target.value)}
+                  onChange={(e) => {
+                    setDate(e.target.value);
+                    setError(null);
+                  }}
                   className="w-full rounded-xl border border-[#0F2942]/15 bg-[#F6FBFF] px-4 py-3 text-sm tabular-nums text-[#0F2942] focus:border-[#0D9488] focus:bg-white focus:outline-none focus:ring-3 focus:ring-[#0D9488]/12"
                 />
               </div>
@@ -322,35 +384,64 @@ export function BookingModal({
 
             {/* Smart Conflict-Free Time Slot Grid */}
             <div>
-              <div className="flex items-center justify-between mb-2">
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
                 <span className="text-sm font-bold text-[#0F2942]">
-                  اختر موعدًا متاحًا (المواعيد المحجوزة مقفلة تلقائيًا)
+                  اختر موعدًا متاحًا (المواعيد المحجوزة والمنتهية مقفلة تلقائيًا)
                 </span>
+                {!isFridaySelected && !isPastDate && (
+                  <span className="text-xs font-medium text-[#4A6580] tabular-nums">
+                    ساعات اليوم: 4:00 م – {dayHours.closeMinutes === 21 * 60 + 30 ? '9:30 م' : '10:00 م'}
+                  </span>
+                )}
               </div>
-              <div className="grid grid-cols-3 sm:grid-cols-4 gap-2">
-                {TIME_SLOTS.map((slot) => {
-                  const isTaken = bookedSlots.has(slot);
-                  const isSelected = appointmentTime === slot && !isTaken;
-                  return (
-                    <button
-                      key={slot}
-                      type="button"
-                      disabled={isTaken}
-                      onClick={() => setAppointmentTime(slot)}
-                      className={`rounded-xl border py-2.5 px-2 text-xs font-bold tabular-nums transition-all ${
-                        isTaken
-                          ? 'border-[#0F2942]/8 bg-[#F1F5F9] text-[#94A3B8] line-through cursor-not-allowed'
-                          : isSelected
-                          ? 'border-[#0D9488] bg-[#0D9488] text-white shadow-sm cursor-pointer'
-                          : 'border-[#0F2942]/12 bg-white text-[#0F2942] hover:border-[#0D9488] cursor-pointer'
-                      }`}
-                    >
-                      {formatTimeArabic(slot)}
-                      {isTaken && <span className="block text-[10px] no-underline">محجوز</span>}
-                    </button>
-                  );
-                })}
-              </div>
+              {isFridaySelected || isPastDate || noSlotsLeftToday ? (
+                <div className="rounded-2xl border border-[#0F2942]/10 bg-[#F6FBFF] px-4 py-6 text-center space-y-3">
+                  <p className="text-sm font-bold text-[#0F2942]">
+                    {isFridaySelected
+                      ? 'العيادة مغلقة يوم الجمعة (إجازة أسبوعية).'
+                      : isPastDate
+                      ? 'لا تتوفر مواعيد في تاريخ سابق.'
+                      : 'لا توجد مواعيد متبقية متاحة في هذا اليوم.'}
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => setDate(getNextOpenDateIso())}
+                    className="inline-flex items-center justify-center rounded-full bg-[#0D9488] px-5 py-2 text-xs font-bold text-white hover:bg-[#0F766E] transition-colors cursor-pointer"
+                  >
+                    اختر أقرب يوم متاح
+                  </button>
+                </div>
+              ) : (
+                <div className="grid grid-cols-3 sm:grid-cols-4 gap-2">
+                  {dayHours.slots.map((slot) => {
+                    const isTaken = bookedSlots.has(slot);
+                    const isPastSlot = isSlotPastForToday(date, slot);
+                    const isDisabled = isTaken || isPastSlot;
+                    const isSelected = appointmentTime === slot && !isDisabled;
+                    return (
+                      <button
+                        key={slot}
+                        type="button"
+                        disabled={isDisabled}
+                        onClick={() => setAppointmentTime(slot)}
+                        className={`rounded-xl border py-2.5 px-2 text-xs font-bold tabular-nums transition-all ${
+                          isDisabled
+                            ? 'border-[#0F2942]/8 bg-[#F1F5F9] text-[#94A3B8] line-through cursor-not-allowed'
+                            : isSelected
+                            ? 'border-[#0D9488] bg-[#0D9488] text-white shadow-sm cursor-pointer'
+                            : 'border-[#0F2942]/12 bg-white text-[#0F2942] hover:border-[#0D9488] cursor-pointer'
+                        }`}
+                      >
+                        {formatTimeArabic(slot)}
+                        {isTaken && <span className="block text-[10px] no-underline">محجوز</span>}
+                        {!isTaken && isPastSlot && (
+                          <span className="block text-[10px] no-underline">انتهى</span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
             </div>
 
             {/* Priority Level */}
@@ -411,7 +502,12 @@ export function BookingModal({
               </button>
               <button
                 type="submit"
-                className="rounded-full bg-[#0D9488] px-8 py-3.5 text-sm font-bold text-white shadow-lg shadow-[#0D9488]/25 transition-all duration-200 hover:bg-[#0F766E] hover:-translate-y-0.5 cursor-pointer"
+                disabled={isDateBlocked}
+                className={`rounded-full px-8 py-3.5 text-sm font-bold text-white shadow-lg transition-all duration-200 ${
+                  isDateBlocked
+                    ? 'bg-[#94A3B8] shadow-none cursor-not-allowed'
+                    : 'bg-[#0D9488] shadow-[#0D9488]/25 hover:bg-[#0F766E] hover:-translate-y-0.5 cursor-pointer'
+                }`}
               >
                 تأكيد الحجز وإصدار رسالة واتساب
               </button>
@@ -479,8 +575,9 @@ export function BookingModal({
                       onClick={() => {
                         const name = confirmedEntry.childName;
                         const time = confirmedEntry.appointmentTime;
+                        const entryDate = confirmedEntry.date;
                         resetAndClose();
-                        onSimulateCallFor(name, time);
+                        onSimulateCallFor(name, time, entryDate);
                       }}
                       className="inline-flex items-center justify-center gap-2 rounded-full bg-[#FFF1E8] px-5 py-3.5 text-sm font-bold text-[#EA580C] hover:bg-[#FFE4D1] transition-colors cursor-pointer"
                     >
