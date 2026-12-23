@@ -2,7 +2,12 @@ export type PriorityLevel = 'urgent' | 'standard' | 'followup';
 
 export type BookingStatus = 'confirmed' | 'postponed' | 'in_room' | 'completed' | 'cancelled';
 
-export type PaymentMethod = 'clinic' | 'vodafone_cash' | 'instapay';
+export type PaymentMethod =
+  | 'clinic'
+  | 'vodafone_cash'
+  | 'orange_cash'
+  | 'etisalat_cash'
+  | 'instapay';
 
 export type PaymentStatus = 'unpaid_clinic' | 'pending_verification' | 'paid';
 
@@ -79,7 +84,19 @@ export interface ClinicSettings {
   serviceFees: Record<string, number>;
   paymentEnabled: boolean;
   vodafoneCashNumber: string;
+  orangeCashNumber: string;
+  etisalatCashNumber: string;
   instapayHandle: string;
+}
+
+export interface ParentReview {
+  id: string;
+  parentName: string;
+  childAge: string;
+  serviceTitle: string;
+  rating: 1 | 2 | 3 | 4 | 5;
+  comment: string;
+  createdAt: number;
 }
 
 export interface WeeklyScheduleItem {

@@ -160,7 +160,7 @@ export function MedicalGuideSection() {
 
       <WaveDividerGentle
         topFill={activeTab === 'emergency' ? '#FFF5F5' : '#F0F9F8'}
-        bottomFill="#F6FBFF"
+        bottomFill="#FFFFFF"
       />
     </section>
   );

@@ -762,7 +762,7 @@ export function ReceptionDashboardModal({
                     <p className="font-display text-base font-bold text-[#0F2942]">
                       توزيع طرق الدفع في هذه الفترة
                     </p>
-                    {(['clinic', 'vodafone_cash', 'instapay'] as PaymentMethod[]).map((pm) => {
+                    {(['clinic', 'vodafone_cash', 'orange_cash', 'etisalat_cash', 'instapay'] as PaymentMethod[]).map((pm) => {
                       const info = summaryReport.byPaymentMethod[pm];
                       return (
                         <div
@@ -965,6 +965,42 @@ export function ReceptionDashboardModal({
                           })
                         }
                         placeholder="0100 000 0000"
+                        className="w-full rounded-xl border border-[#0F2942]/15 bg-white px-3.5 py-2.5 text-right text-sm font-bold tabular-nums focus:border-[#0D9488] focus:outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-bold text-[#0F2942] mb-1">
+                        رقم محفظة أورانج كاش
+                      </label>
+                      <input
+                        type="text"
+                        dir="ltr"
+                        value={settings.orangeCashNumber}
+                        onChange={(e) =>
+                          onUpdateSettings({
+                            ...settings,
+                            orangeCashNumber: e.target.value,
+                          })
+                        }
+                        placeholder="0120 000 0000"
+                        className="w-full rounded-xl border border-[#0F2942]/15 bg-white px-3.5 py-2.5 text-right text-sm font-bold tabular-nums focus:border-[#0D9488] focus:outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-bold text-[#0F2942] mb-1">
+                        رقم محفظة اتصالات كاش
+                      </label>
+                      <input
+                        type="text"
+                        dir="ltr"
+                        value={settings.etisalatCashNumber}
+                        onChange={(e) =>
+                          onUpdateSettings({
+                            ...settings,
+                            etisalatCashNumber: e.target.value,
+                          })
+                        }
+                        placeholder="0110 000 0000"
                         className="w-full rounded-xl border border-[#0F2942]/15 bg-white px-3.5 py-2.5 text-right text-sm font-bold tabular-nums focus:border-[#0D9488] focus:outline-none"
                       />
                     </div>

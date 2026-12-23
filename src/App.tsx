@@ -2,11 +2,14 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BookingModal } from './components/BookingModal';
 import { ClinicUpdatesSection } from './components/ClinicUpdatesSection';
 import { Footer } from './components/Footer';
+import { GrowthCalculatorSection } from './components/GrowthCalculatorSection';
 import { Header } from './components/Header';
+import { HealthAwarenessBoard } from './components/HealthAwarenessBoard';
 import { HeroSection } from './components/HeroSection';
 import { IncomingCallPreview } from './components/IncomingCallPreview';
 import { MedicalGuideSection } from './components/MedicalGuideSection';
 import { OfflineIndicator } from './components/OfflineIndicator';
+import { ParentReviewsSection } from './components/ParentReviewsSection';
 import { PatientLookupSection } from './components/PatientLookupSection';
 import { PriorityQueueSection } from './components/PriorityQueueSection';
 import { ReceptionDashboardModal } from './components/ReceptionDashboardModal';
@@ -598,6 +601,12 @@ export default function App() {
         <ClinicUpdatesSection announcements={announcements} />
 
         <MedicalGuideSection />
+
+        <HealthAwarenessBoard onOpenBooking={() => handleOpenBooking()} />
+
+        <GrowthCalculatorSection onOpenBooking={() => handleOpenBooking()} />
+
+        <ParentReviewsSection />
 
         <PatientLookupSection
           allBookings={bookings}

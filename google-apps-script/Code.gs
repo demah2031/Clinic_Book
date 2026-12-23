@@ -84,10 +84,12 @@ const AR_TO_STATUS = {
   'cancelled': 'cancelled',
 };
 
-const ALLOWED_PAYMENT_METHODS = ['clinic', 'vodafone_cash', 'instapay'];
+const ALLOWED_PAYMENT_METHODS = ['clinic', 'vodafone_cash', 'orange_cash', 'etisalat_cash', 'instapay'];
 const PAY_METHOD_TO_AR = {
   clinic: 'الدفع في العيادة',
   vodafone_cash: 'فودافون كاش',
+  orange_cash: 'أورانج كاش',
+  etisalat_cash: 'اتصالات كاش',
   instapay: 'إنستاباي',
 };
 const AR_TO_PAY_METHOD = {
@@ -95,6 +97,11 @@ const AR_TO_PAY_METHOD = {
   'clinic': 'clinic',
   'فودافون كاش': 'vodafone_cash',
   'vodafone_cash': 'vodafone_cash',
+  'أورانج كاش': 'orange_cash',
+  'اورانج كاش': 'orange_cash',
+  'orange_cash': 'orange_cash',
+  'اتصالات كاش': 'etisalat_cash',
+  'etisalat_cash': 'etisalat_cash',
   'إنستاباي': 'instapay',
   'انستاباي': 'instapay',
   'instapay': 'instapay',

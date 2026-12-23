@@ -103,6 +103,8 @@ export async function saveSettingsInGas(settings: ClinicSettings): Promise<GasAl
       serviceFees: settings.serviceFees,
       paymentEnabled: settings.paymentEnabled,
       vodafoneCashNumber: settings.vodafoneCashNumber,
+      orangeCashNumber: settings.orangeCashNumber,
+      etisalatCashNumber: settings.etisalatCashNumber,
       instapayHandle: settings.instapayHandle,
     },
   });

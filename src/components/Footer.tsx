@@ -20,14 +20,34 @@ export function Footer({ onOpenDashboard }: FooterProps) {
               <p className="mt-2 text-sm text-white/75 leading-relaxed max-w-xs">
                 {CLINIC_INFO.doctorFullName} · {CLINIC_INFO.specialty}
               </p>
-              <button
-                type="button"
-                onClick={onOpenDashboard}
-                className="mt-4 inline-flex items-center gap-1.5 text-xs font-bold text-[#99F6E4] hover:text-white transition-colors cursor-pointer"
-              >
-                <Lock className="h-3.5 w-3.5" />
-                <span>دخول الاستقبال والطبيب</span>
-              </button>
+              <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-2">
+                <a
+                  href="#health-board"
+                  className="text-xs font-bold text-[#FDBA74] hover:text-white transition-colors"
+                >
+                  لوحة الأمراض والتطعيمات
+                </a>
+                <a
+                  href="#growth-calculator"
+                  className="text-xs font-bold text-[#FDBA74] hover:text-white transition-colors"
+                >
+                  حاسبة النمو
+                </a>
+                <a
+                  href="#parent-reviews"
+                  className="text-xs font-bold text-[#FDBA74] hover:text-white transition-colors"
+                >
+                  آراء الأهالي
+                </a>
+                <button
+                  type="button"
+                  onClick={onOpenDashboard}
+                  className="inline-flex items-center gap-1.5 text-xs font-bold text-[#99F6E4] hover:text-white transition-colors cursor-pointer"
+                >
+                  <Lock className="h-3.5 w-3.5" />
+                  <span>دخول الاستقبال والطبيب</span>
+                </button>
+              </div>
             </div>
 
             <div className="space-y-3 text-sm text-white/80">

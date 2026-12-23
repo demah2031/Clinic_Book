@@ -5,11 +5,13 @@ import {
   Check,
   ImagePlus,
   MessageCircle,
+  Phone,
   PhoneCall,
   Trash2,
   Wallet,
   X,
 } from 'lucide-react';
+import { QRCodeSVG } from 'qrcode.react';
 import {
   buildWhatsappMessage,
   buildWhatsappUrl,
@@ -72,9 +74,9 @@ export function BookingModal({
   const [appointmentTime, setAppointmentTime] = useState('16:00');
   const [priority, setPriority] = useState<PriorityLevel>('standard');
   const [paymentChoice, setPaymentChoice] = useState<'clinic' | 'prepaid'>('clinic');
-  const [prepaidChannel, setPrepaidChannel] = useState<'vodafone_cash' | 'instapay'>(
-    'vodafone_cash'
-  );
+  const [prepaidChannel, setPrepaidChannel] = useState<
+    'vodafone_cash' | 'orange_cash' | 'etisalat_cash' | 'instapay'
+  >('vodafone_cash');
   const [paymentRef, setPaymentRef] = useState('');
   const [receiptProof, setReceiptProof] = useState<{
     dataUrl: string;
@@ -83,7 +85,9 @@ export function BookingModal({
     fileName: string;
   } | null>(null);
   const [receiptError, setReceiptError] = useState<string | null>(null);
-  const [copiedAccount, setCopiedAccount] = useState<'vodafone_cash' | 'instapay' | null>(null);
+  const [copiedAccount, setCopiedAccount] = useState<
+    'vodafone_cash' | 'orange_cash' | 'etisalat_cash' | 'instapay' | null
+  >(null);
   const [notes, setNotes] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [confirmedEntry, setConfirmedEntry] = useState<QueueEntry | null>(null);
@@ -264,7 +268,10 @@ export function BookingModal({
     }
   };
 
-  const handleCopyAccount = async (channel: 'vodafone_cash' | 'instapay', value: string) => {
+  const handleCopyAccount = async (
+    channel: 'vodafone_cash' | 'orange_cash' | 'etisalat_cash' | 'instapay',
+    value: string
+  ) => {
     try {
       await navigator.clipboard.writeText(value);
       setCopiedAccount(channel);
@@ -596,71 +603,148 @@ export function BookingModal({
                   >
                     <p className="text-xs sm:text-sm font-bold">الدفع مقدمًا</p>
                     <p className="mt-0.5 text-[10px] sm:text-[11px] text-[#4A6580]">
-                      فودافون كاش · إنستاباي
+                      فودافون · أورانج · اتصالات · إنستاباي
                     </p>
                   </button>
                 </div>
 
-                {paymentChoice === 'prepaid' && (
-                  <div className="space-y-3 pt-1">
-                    <div className="grid grid-cols-2 gap-2">
-                      {(['vodafone_cash', 'instapay'] as const).map((ch) => {
-                        const active = prepaidChannel === ch;
-                        return (
-                          <button
-                            key={ch}
-                            type="button"
-                            onClick={() => setPrepaidChannel(ch)}
-                            className={`rounded-xl border py-2 px-3 text-xs font-bold transition-colors cursor-pointer ${
-                              active
-                                ? ch === 'vodafone_cash'
-                                  ? 'border-[#DC2626] bg-[#FEF2F2] text-[#B91C1C]'
-                                  : 'border-[#7C3AED] bg-[#F5F3FF] text-[#6D28D9]'
-                                : 'border-[#0F2942]/10 bg-white text-[#4A6580]'
-                            }`}
-                          >
-                            {PAYMENT_METHOD_LABEL[ch]}
-                          </button>
-                        );
-                      })}
-                    </div>
+                {paymentChoice === 'prepaid' && (() => {
+                  const rawAccount =
+                    prepaidChannel === 'vodafone_cash'
+                      ? settings.vodafoneCashNumber
+                      : prepaidChannel === 'orange_cash'
+                      ? settings.orangeCashNumber
+                      : prepaidChannel === 'etisalat_cash'
+                      ? settings.etisalatCashNumber
+                      : settings.instapayHandle;
+                  const cleanDigits = rawAccount.replace(/\D+/g, '');
+                  const qrValue =
+                    prepaidChannel === 'instapay'
+                      ? rawAccount.trim()
+                      : cleanDigits || rawAccount.trim();
+                  const effectiveFee = getServiceFee(selectedService.id, settings);
+                  const quickUssd =
+                    prepaidChannel === 'vodafone_cash' && cleanDigits
+                      ? `*9*7*${cleanDigits}*${effectiveFee}#`
+                      : prepaidChannel === 'orange_cash'
+                      ? '#115#'
+                      : prepaidChannel === 'etisalat_cash'
+                      ? '*777#'
+                      : null;
 
-                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-white border border-[#0F2942]/10 px-4 py-3">
-                      <div className="text-xs">
-                        <p className="text-[#4A6580]">
-                          {prepaidChannel === 'vodafone_cash'
-                            ? 'رقم محفظة فودافون كاش:'
-                            : 'عنوان إنستاباي (InstaPay):'}
-                        </p>
-                        <p
-                          dir="ltr"
-                          className="mt-0.5 text-sm font-extrabold text-[#0F2942] tabular-nums text-right"
-                        >
-                          {prepaidChannel === 'vodafone_cash'
-                            ? settings.vodafoneCashNumber
-                            : settings.instapayHandle}
-                        </p>
+                  const channelStyles: Record<
+                    'vodafone_cash' | 'orange_cash' | 'etisalat_cash' | 'instapay',
+                    string
+                  > = {
+                    vodafone_cash: 'border-[#DC2626] bg-[#FEF2F2] text-[#B91C1C]',
+                    orange_cash: 'border-[#EA580C] bg-[#FFF7ED] text-[#C2410C]',
+                    etisalat_cash: 'border-[#16A34A] bg-[#F0FDF4] text-[#15803D]',
+                    instapay: 'border-[#7C3AED] bg-[#F5F3FF] text-[#6D28D9]',
+                  };
+
+                  return (
+                    <div className="space-y-3 pt-1">
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                        {(
+                          [
+                            'vodafone_cash',
+                            'orange_cash',
+                            'etisalat_cash',
+                            'instapay',
+                          ] as const
+                        ).map((ch) => {
+                          const active = prepaidChannel === ch;
+                          return (
+                            <button
+                              key={ch}
+                              type="button"
+                              onClick={() => setPrepaidChannel(ch)}
+                              className={`rounded-xl border py-2 px-2.5 text-xs font-bold transition-colors whitespace-nowrap cursor-pointer ${
+                                active
+                                  ? channelStyles[ch]
+                                  : 'border-[#0F2942]/10 bg-white text-[#4A6580] hover:border-[#0F2942]/25'
+                              }`}
+                            >
+                              {ch === 'instapay' ? 'إنستاباي' : PAYMENT_METHOD_LABEL[ch]}
+                            </button>
+                          );
+                        })}
                       </div>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          handleCopyAccount(
-                            prepaidChannel,
-                            prepaidChannel === 'vodafone_cash'
-                              ? settings.vodafoneCashNumber
-                              : settings.instapayHandle
-                          )
-                        }
-                        className="inline-flex items-center gap-1 rounded-lg bg-[#E6F7F5] px-3 py-1.5 text-xs font-bold text-[#0F766E] hover:bg-[#CCFBF1] cursor-pointer"
-                      >
-                        {copiedAccount === prepaidChannel ? (
-                          <Check className="h-3.5 w-3.5" />
-                        ) : (
-                          <Copy className="h-3.5 w-3.5" />
-                        )}
-                        <span>{copiedAccount === prepaidChannel ? 'تم النسخ' : 'نسخ'}</span>
-                      </button>
-                    </div>
+
+                      <div className="flex flex-col sm:flex-row items-center gap-4 rounded-2xl bg-white border border-[#0F2942]/10 p-4">
+                        {/* Scannable QR Code */}
+                        <div className="shrink-0 flex flex-col items-center rounded-xl border border-[#0F2942]/10 bg-white p-2.5">
+                          <QRCodeSVG
+                            value={qrValue || '01005552480'}
+                            size={108}
+                            level="M"
+                            bgColor="#FFFFFF"
+                            fgColor="#0F2942"
+                          />
+                          <span className="mt-1.5 text-[10px] font-bold text-[#4A6580]">
+                            امسح للنسخ / الدفع
+                          </span>
+                        </div>
+
+                        <div className="flex-1 w-full text-center sm:text-right space-y-2.5">
+                          <div>
+                            <p className="text-xs text-[#4A6580]">
+                              {prepaidChannel === 'instapay'
+                                ? 'عنوان إنستاباي:'
+                                : `رقم محفظة ${PAYMENT_METHOD_LABEL[prepaidChannel]}:`}
+                            </p>
+                            <p
+                              dir="ltr"
+                              className="mt-0.5 text-base font-extrabold text-[#0F2942] tabular-nums sm:text-right"
+                            >
+                              {rawAccount}
+                            </p>
+                            {settings.showPrices && (
+                              <p className="mt-0.5 text-xs font-bold text-[#0F766E] tabular-nums">
+                                المبلغ المطلوب: {effectiveFee} جنيه مصري
+                              </p>
+                            )}
+                          </div>
+
+                          <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2">
+                            <button
+                              type="button"
+                              onClick={() => handleCopyAccount(prepaidChannel, rawAccount)}
+                              className="inline-flex items-center gap-1.5 rounded-lg bg-[#E6F7F5] px-3.5 py-2 text-xs font-bold text-[#0F766E] hover:bg-[#CCFBF1] cursor-pointer"
+                            >
+                              {copiedAccount === prepaidChannel ? (
+                                <Check className="h-3.5 w-3.5" />
+                              ) : (
+                                <Copy className="h-3.5 w-3.5" />
+                              )}
+                              <span>
+                                {copiedAccount === prepaidChannel ? 'تم النسخ' : 'نسخ الرقم / العنوان'}
+                              </span>
+                            </button>
+
+                            {quickUssd && (
+                              <a
+                                href={`tel:${encodeURIComponent(quickUssd)}`}
+                                className="inline-flex items-center gap-1.5 rounded-lg border border-[#0F2942]/12 bg-[#F6FBFF] px-3.5 py-2 text-xs font-bold text-[#0F2942] hover:border-[#0D9488] hover:text-[#0D9488] transition-colors"
+                              >
+                                <Phone className="h-3.5 w-3.5 shrink-0" />
+                                <span dir="ltr" className="tabular-nums">
+                                  {prepaidChannel === 'vodafone_cash' ? 'تحويل فوري' : quickUssd}
+                                </span>
+                              </a>
+                            )}
+                          </div>
+
+                          {quickUssd && prepaidChannel === 'vodafone_cash' && (
+                            <p className="text-[10px] text-[#64748B]">
+                              كود التحويل السريع:{' '}
+                              <span dir="ltr" className="font-bold tabular-nums">
+                                {quickUssd}
+                              </span>
+                            </p>
+                          )}
+                        </div>
+                      </div>
 
                     <div>
                       <label className="block text-xs font-bold text-[#4A6580] mb-1">
@@ -733,7 +817,8 @@ export function BookingModal({
                         : `يتم تأكيد قيمة الكشف مع الاستقبال عبر الواتساب قبل التحويل.`}
                     </p>
                   </div>
-                )}
+                  );
+                })()}
               </div>
             )}
 

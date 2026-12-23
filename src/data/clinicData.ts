@@ -72,6 +72,8 @@ export const DEFAULT_SERVICE_FEES: Record<string, number> = {
 export const PAYMENT_METHOD_LABEL: Record<PaymentMethod, string> = {
   clinic: 'الدفع في العيادة',
   vodafone_cash: 'فودافون كاش',
+  orange_cash: 'أورانج كاش',
+  etisalat_cash: 'اتصالات كاش',
   instapay: 'إنستاباي (InstaPay)',
 };
 
@@ -99,6 +101,8 @@ export const DEFAULT_SETTINGS: ClinicSettings = {
   paymentEnabled: true,
   // Demo placeholders — replace with real clinic numbers from Doctor Dashboard
   vodafoneCashNumber: '0100 555 2480',
+  orangeCashNumber: '0120 555 2480',
+  etisalatCashNumber: '0110 555 2480',
   instapayHandle: 'dr.radwan@instapay',
 };
 
@@ -867,6 +871,8 @@ export function computeClinicSummary(
   const byPaymentMethod: Record<PaymentMethod, { count: number; totalEgp: number }> = {
     clinic: { count: 0, totalEgp: 0 },
     vodafone_cash: { count: 0, totalEgp: 0 },
+    orange_cash: { count: 0, totalEgp: 0 },
+    etisalat_cash: { count: 0, totalEgp: 0 },
     instapay: { count: 0, totalEgp: 0 },
   };
   const serviceMap: Record<string, { serviceId: string; title: string; count: number; totalEgp: number }> = {};
