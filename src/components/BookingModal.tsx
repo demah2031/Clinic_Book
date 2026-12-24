@@ -4,9 +4,13 @@ import {
   Copy,
   Check,
   ImagePlus,
+  KeyRound,
+  Loader2,
   MessageCircle,
   Phone,
   PhoneCall,
+  Stethoscope,
+  RefreshCw,
   Trash2,
   Wallet,
   X,
@@ -18,7 +22,10 @@ import {
   compressReceiptImage,
   formatTimeArabic,
   getBookedSlotsForDate,
+  getDateEffectiveRules,
+  getMaxBookingDateIso,
   getNextOpenDateIso,
+  getServiceDurationMinutes,
   getServiceFee,
   getTodayIso,
   getWorkingHoursForDate,
@@ -37,6 +44,13 @@ import {
   QueueEntry,
 } from '../types/clinic';
 
+interface BookingCreateResult {
+  entry: QueueEntry;
+  patientCode?: string;
+  patientCodeIsNew?: boolean;
+  patientCodeBlocked?: boolean;
+}
+
 interface BookingModalProps {
   isOpen: boolean;
   initialServiceId: string | null;
@@ -46,7 +60,7 @@ interface BookingModalProps {
   onCreateBooking: (
     booking: Omit<Booking, 'id' | 'bookedAt' | 'status' | 'postponeCount'>,
     proof?: { base64: string; mimeType: string; fileName: string }
-  ) => QueueEntry;
+  ) => Promise<BookingCreateResult>;
   onSimulateCallFor: (
     childName: string,
     appointmentTime: string,
@@ -69,6 +83,7 @@ export function BookingModal({
   const [childAge, setChildAge] = useState('');
   const [parentName, setParentName] = useState('');
   const [phone, setPhone] = useState('');
+  const [visitType, setVisitType] = useState<'exam' | 'followup'>('exam');
   const [serviceId, setServiceId] = useState(SERVICES[0].id);
   const [date, setDate] = useState(() => getNextOpenDateIso());
   const [appointmentTime, setAppointmentTime] = useState('16:00');
@@ -90,8 +105,10 @@ export function BookingModal({
   >(null);
   const [notes, setNotes] = useState('');
   const [error, setError] = useState<string | null>(null);
-  const [confirmedEntry, setConfirmedEntry] = useState<QueueEntry | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+  const [confirmedResult, setConfirmedResult] = useState<BookingCreateResult | null>(null);
   const [copied, setCopied] = useState(false);
+  const [copiedSecret, setCopiedSecret] = useState(false);
 
   const bookedSlots = useMemo(
     () => getBookedSlotsForDate(allBookings, date),
@@ -110,19 +127,23 @@ export function BookingModal({
 
   const activeForDateCount = useMemo(
     () =>
-      allBookings.filter(
-        (b) => b.date === date && b.status !== 'cancelled' && b.status !== 'completed'
-      ).length,
+      allBookings.filter((b) => b.date === date && b.status !== 'cancelled').length,
     [allBookings, date]
   );
+
+  const dateRules = useMemo(() => getDateEffectiveRules(date, settings), [date, settings]);
+  const maxAllowedDate = useMemo(() => getMaxBookingDateIso(settings), [settings]);
 
   useEffect(() => {
     if (!isOpen) return;
     setError(null);
-    setConfirmedEntry(null);
+    setSubmitting(false);
+    setConfirmedResult(null);
     setCopied(false);
+    setCopiedSecret(false);
     setCopiedAccount(null);
     setReceiptError(null);
+    setVisitType('exam');
     setDate(getNextOpenDateIso());
     if (initialServiceId) {
       setServiceId(initialServiceId);
@@ -133,26 +154,40 @@ export function BookingModal({
   }, [isOpen, initialServiceId]);
 
   useEffect(() => {
-    if (!isOpen || confirmedEntry) return;
+    if (!isOpen || confirmedResult) return;
     if (availableSlots.length > 0 && !availableSlots.includes(appointmentTime)) {
       setAppointmentTime(availableSlots[0]);
     }
-  }, [isOpen, confirmedEntry, availableSlots, appointmentTime]);
+  }, [isOpen, confirmedResult, availableSlots, appointmentTime]);
 
   if (!isOpen) return null;
 
   const selectedService = SERVICES.find((s) => s.id === serviceId) || SERVICES[0];
   const isPastDate = isDatePast(date);
+  const isBeyondMaxAdvance = date > maxAllowedDate;
+  const isDayClosedOverride = dateRules.closed;
   const isFridaySelected = dayHours.isClosed;
   const noSlotsLeftToday =
-    !isPastDate && !isFridaySelected && dayHours.slots.length > 0 && availableSlots.length === 0;
-  const isDailyCapReached = activeForDateCount >= settings.dailyCap;
+    !isPastDate && !isDayClosedOverride && dayHours.slots.length > 0 && availableSlots.length === 0;
+  const isDailyCapReached = activeForDateCount >= dateRules.cap;
   const isClosedToday = !settings.bookingOpen && date === getTodayIso();
   const isDateBlocked =
-    isClosedToday || isPastDate || isFridaySelected || isDailyCapReached || noSlotsLeftToday;
+    isClosedToday ||
+    isPastDate ||
+    isBeyondMaxAdvance ||
+    isDayClosedOverride ||
+    isDailyCapReached ||
+    noSlotsLeftToday;
 
-  const handleSubmit = (e: FormEvent) => {
+  const effectiveServiceId = visitType === 'followup' ? 'followup' : selectedService.id;
+  const effectiveServiceTitle = visitType === 'followup' ? 'إعادة عرض' : selectedService.title;
+  const effectiveFee = getServiceFee(effectiveServiceId, settings);
+  const effectiveDuration = getServiceDurationMinutes(effectiveServiceId, visitType, settings);
+  const confirmedEntry = confirmedResult?.entry || null;
+
+  const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
+    if (submitting) return;
     setError(null);
 
     if (isClosedToday) {
@@ -163,8 +198,16 @@ export function BookingModal({
       setError('لا يمكن الحجز في تاريخ سابق. يرجى اختيار اليوم أو تاريخ قادم.');
       return;
     }
-    if (isFridaySelected) {
-      setError('يوم الجمعة إجازة أسبوعية للعيادة. يرجى اختيار يوم آخر من السبت إلى الخميس.');
+    if (isBeyondMaxAdvance) {
+      setError(`الحجز متاح حاليًا حتى ${settings.maxAdvanceDays} يومًا قادمًا فقط (حتى ${maxAllowedDate}).`);
+      return;
+    }
+    if (isDayClosedOverride) {
+      setError(
+        dateRules.reason
+          ? `هذا اليوم مغلق (${dateRules.reason}). يرجى اختيار يوم آخر.`
+          : 'يوم الجمعة إجازة أسبوعية للعيادة. يرجى اختيار يوم آخر من السبت إلى الخميس.'
+      );
       return;
     }
     if (noSlotsLeftToday) {
@@ -172,7 +215,7 @@ export function BookingModal({
       return;
     }
     if (isDailyCapReached) {
-      setError(`اكتمل الحد الأقصى لحجوزات هذا اليوم (${settings.dailyCap} حالة). يرجى اختيار يوم آخر.`);
+      setError(`اكتمل الحد الأقصى لحجوزات هذا اليوم (${dateRules.cap} حالة). يرجى اختيار يوم آخر.`);
       return;
     }
     if (!childName.trim()) {
@@ -189,7 +232,6 @@ export function BookingModal({
       return;
     }
 
-    // Prevent more than 2 active bookings per phone on the same date
     const phoneActiveSameDate = allBookings.filter(
       (b) =>
         b.date === date &&
@@ -220,41 +262,47 @@ export function BookingModal({
 
     const resolvedPaymentMethod: PaymentMethod =
       settings.paymentEnabled && paymentChoice === 'prepaid' ? prepaidChannel : 'clinic';
-    const effectiveFee = getServiceFee(selectedService.id, settings);
 
-    const entry = onCreateBooking(
-      {
-        childName: childName.trim(),
-        childAge: childAge.trim() || 'غير محدد',
-        parentName: parentName.trim(),
-        phone: cleanPhone,
-        serviceId: selectedService.id,
-        serviceTitle: selectedService.title,
-        date,
-        appointmentTime,
-        priority,
-        notes: notes.trim() || undefined,
-        feeEgp: effectiveFee,
-        paymentMethod: resolvedPaymentMethod,
-        paymentStatus:
-          resolvedPaymentMethod === 'clinic' ? 'unpaid_clinic' : 'pending_verification',
-        paymentRef:
-          resolvedPaymentMethod !== 'clinic' && paymentRef.trim()
-            ? paymentRef.trim().slice(0, 40)
-            : undefined,
-        paymentProofDataUrl:
-          resolvedPaymentMethod !== 'clinic' ? receiptProof?.dataUrl : undefined,
-      },
-      resolvedPaymentMethod !== 'clinic' && receiptProof
-        ? {
-            base64: receiptProof.base64,
-            mimeType: receiptProof.mimeType,
-            fileName: receiptProof.fileName,
-          }
-        : undefined
-    );
-
-    setConfirmedEntry(entry);
+    setSubmitting(true);
+    try {
+      const res = await onCreateBooking(
+        {
+          visitType,
+          childName: childName.trim(),
+          childAge: childAge.trim() || 'غير محدد',
+          parentName: parentName.trim(),
+          phone: cleanPhone,
+          serviceId: effectiveServiceId,
+          serviceTitle: effectiveServiceTitle,
+          date,
+          appointmentTime,
+          priority: visitType === 'followup' ? 'followup' : priority,
+          notes: notes.trim() || undefined,
+          feeEgp: effectiveFee,
+          paymentMethod: resolvedPaymentMethod,
+          paymentStatus:
+            resolvedPaymentMethod === 'clinic' ? 'unpaid_clinic' : 'pending_verification',
+          paymentRef:
+            resolvedPaymentMethod !== 'clinic' && paymentRef.trim()
+              ? paymentRef.trim().slice(0, 40)
+              : undefined,
+          paymentProofDataUrl:
+            resolvedPaymentMethod !== 'clinic' ? receiptProof?.dataUrl : undefined,
+        },
+        resolvedPaymentMethod !== 'clinic' && receiptProof
+          ? {
+              base64: receiptProof.base64,
+              mimeType: receiptProof.mimeType,
+              fileName: receiptProof.fileName,
+            }
+          : undefined
+      );
+      setConfirmedResult(res);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'تعذر إتمام الحجز، حاول مرة أخرى.');
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   const handleReceiptUpload = async (file: File | undefined) => {
@@ -303,7 +351,7 @@ export function BookingModal({
     setReceiptProof(null);
     setReceiptError(null);
     setCopiedAccount(null);
-    setConfirmedEntry(null);
+    setConfirmedResult(null);
     onClose();
   };
 
@@ -327,7 +375,7 @@ export function BookingModal({
             <p className="text-xs text-[#4A6580] mt-0.5 tabular-nums">
               {confirmedEntry
                 ? 'تم تسجيل الدور وتجهيز رسالة الواتساب والتذكير الصوتي'
-                : `المتاح اليوم: ${Math.max(0, settings.dailyCap - activeForDateCount)} من أصل ${settings.dailyCap} حجز`}
+                : `المتاح في ${date}: ${Math.max(0, dateRules.cap - activeForDateCount)} من أصل ${dateRules.cap} حجز (كشف وإعادة عرض)`}
             </p>
           </div>
           <button
@@ -348,15 +396,19 @@ export function BookingModal({
               </div>
             )}
 
-            {(isClosedToday || isPastDate || isFridaySelected || noSlotsLeftToday) && !error && (
+            {(isClosedToday || isPastDate || isBeyondMaxAdvance || isDayClosedOverride || noSlotsLeftToday) && !error && (
               <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-[#FFFBEB] border border-[#F59E0B]/30 px-4 py-3 text-sm font-bold text-[#92400E]">
                 <span>
                   {isClosedToday
                     ? 'حجز اليوم مغلق مؤقتًا من العيادة — اختر تاريخًا آخر لإتمام الحجز.'
+                    : isBeyondMaxAdvance
+                    ? `الحجز متاح حاليًا لمدة ${settings.maxAdvanceDays} يومًا قادمًا فقط.`
                     : isPastDate
                     ? 'لا يمكن الحجز في تاريخ ماضٍ — اختر اليوم أو تاريخًا قادمًا.'
-                    : isFridaySelected
-                    ? 'يوم الجمعة إجازة أسبوعية — اختر يومًا من السبت إلى الخميس.'
+                    : isDayClosedOverride
+                    ? dateRules.reason
+                      ? `هذا اليوم مغلق (${dateRules.reason}) — اختر يومًا آخر.`
+                      : 'يوم الجمعة إجازة أسبوعية — اختر يومًا من السبت إلى الخميس.'
                     : 'انتهت مواعيد العمل المتاحة اليوم — اختر أقرب يوم متاح.'}
                 </span>
                 <button
@@ -368,6 +420,63 @@ export function BookingModal({
                 </button>
               </div>
             )}
+
+            {/* Visit Type Selector: كشف جديد / إعادة عرض */}
+            <div>
+              <span className="block text-sm font-bold text-[#0F2942] mb-2">نوع الزيارة *</span>
+              <div className="grid grid-cols-2 gap-3">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setVisitType('exam');
+                    if (priority === 'followup') setPriority('standard');
+                  }}
+                  className={`flex items-center gap-3 rounded-2xl border p-3.5 text-right transition-all cursor-pointer ${
+                    visitType === 'exam'
+                      ? 'border-[#0D9488] bg-[#E6F7F5] shadow-sm'
+                      : 'border-[#0F2942]/12 bg-white hover:bg-[#F6FBFF]'
+                  }`}
+                >
+                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-white text-[#0D9488] shadow-sm">
+                    <Stethoscope className="h-5 w-5" />
+                  </div>
+                  <div>
+                    <p className="font-bold text-sm text-[#0F2942]">كشف جديد</p>
+                    <p className="text-[11px] text-[#4A6580]">حجز كشف أو خدمة طبية جديدة</p>
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setVisitType('followup');
+                    setPriority('followup');
+                  }}
+                  className={`flex items-center gap-3 rounded-2xl border p-3.5 text-right transition-all cursor-pointer ${
+                    visitType === 'followup'
+                      ? 'border-[#D97706] bg-[#FFFBEB] shadow-sm'
+                      : 'border-[#0F2942]/12 bg-white hover:bg-[#F6FBFF]'
+                  }`}
+                >
+                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-white text-[#D97706] shadow-sm">
+                    <RefreshCw className="h-5 w-5" />
+                  </div>
+                  <div>
+                    <p className="font-bold text-sm text-[#0F2942]">
+                      إعادة عرض{' '}
+                      {settings.showPrices && (
+                        <span className="text-[#B45309] tabular-nums">
+                          ({getServiceFee('followup', settings)} ج.م)
+                        </span>
+                      )}
+                    </p>
+                    <p className="text-[11px] text-[#4A6580] tabular-nums">
+                      مدة سريعة {effectiveDuration} دقيقة · تُحسب ضمن طاقة اليوم
+                    </p>
+                  </div>
+                </button>
+              </div>
+            </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
@@ -425,35 +534,49 @@ export function BookingModal({
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              {visitType === 'exam' ? (
+                <div>
+                  <label className="block text-sm font-bold text-[#0F2942] mb-1.5">
+                    الخدمة المطلوبة
+                  </label>
+                  <select
+                    value={serviceId}
+                    onChange={(e) => {
+                      setServiceId(e.target.value);
+                      if (e.target.value === 'urgent-consult') setPriority('urgent');
+                    }}
+                    className="w-full rounded-xl border border-[#0F2942]/15 bg-[#F6FBFF] px-4 py-3 text-sm font-medium text-[#0F2942] focus:border-[#0D9488] focus:bg-white focus:outline-none focus:ring-3 focus:ring-[#0D9488]/12"
+                  >
+                    {SERVICES.map((srv) => {
+                      const fee = getServiceFee(srv.id, settings);
+                      return (
+                        <option key={srv.id} value={srv.id}>
+                          {settings.showPrices ? `${srv.title} — ${fee} جنيه` : srv.title}
+                        </option>
+                      );
+                    })}
+                  </select>
+                </div>
+              ) : (
+                <div className="rounded-xl border border-[#F59E0B]/30 bg-[#FFFBEB] px-4 py-3 flex flex-col justify-center">
+                  <p className="text-xs font-bold text-[#B45309]">نوع الحجز المختار</p>
+                  <p className="font-bold text-sm text-[#0F2942]">
+                    إعادة عرض ({effectiveDuration} دقيقة)
+                    {settings.showPrices ? ` · ${effectiveFee} جنيه` : ''}
+                  </p>
+                </div>
+              )}
               <div>
                 <label className="block text-sm font-bold text-[#0F2942] mb-1.5">
-                  الخدمة المطلوبة
-                </label>
-                <select
-                  value={serviceId}
-                  onChange={(e) => {
-                    setServiceId(e.target.value);
-                    if (e.target.value === 'urgent-consult') setPriority('urgent');
-                  }}
-                  className="w-full rounded-xl border border-[#0F2942]/15 bg-[#F6FBFF] px-4 py-3 text-sm font-medium text-[#0F2942] focus:border-[#0D9488] focus:bg-white focus:outline-none focus:ring-3 focus:ring-[#0D9488]/12"
-                >
-                  {SERVICES.map((srv) => {
-                    const fee = getServiceFee(srv.id, settings);
-                    return (
-                      <option key={srv.id} value={srv.id}>
-                        {settings.showPrices ? `${srv.title} — ${fee} جنيه` : srv.title}
-                      </option>
-                    );
-                  })}
-                </select>
-              </div>
-              <div>
-                <label className="block text-sm font-bold text-[#0F2942] mb-1.5">
-                  تاريخ الكشف
+                  تاريخ الكشف{' '}
+                  <span className="text-[11px] font-medium text-[#4A6580]">
+                    (متاح حتى {settings.maxAdvanceDays} يومًا)
+                  </span>
                 </label>
                 <input
                   type="date"
                   min={getTodayIso()}
+                  max={maxAllowedDate}
                   value={date}
                   onChange={(e) => {
                     setDate(e.target.value);
@@ -571,7 +694,7 @@ export function BookingModal({
                   </span>
                   {settings.showPrices && (
                     <span className="text-xs font-bold text-[#0F766E] tabular-nums">
-                      قيمة الكشف: {getServiceFee(selectedService.id, settings)} جنيه
+                      القيمة: {effectiveFee} جنيه
                     </span>
                   )}
                 </div>
@@ -622,7 +745,6 @@ export function BookingModal({
                     prepaidChannel === 'instapay'
                       ? rawAccount.trim()
                       : cleanDigits || rawAccount.trim();
-                  const effectiveFee = getServiceFee(selectedService.id, settings);
                   const quickUssd =
                     prepaidChannel === 'vodafone_cash' && cleanDigits
                       ? `*9*7*${cleanDigits}*${effectiveFee}#`
@@ -845,14 +967,15 @@ export function BookingModal({
               </button>
               <button
                 type="submit"
-                disabled={isDateBlocked}
-                className={`rounded-full px-8 py-3.5 text-sm font-bold text-white shadow-lg transition-all duration-200 ${
-                  isDateBlocked
+                disabled={isDateBlocked || submitting}
+                className={`inline-flex items-center gap-2 rounded-full px-8 py-3.5 text-sm font-bold text-white shadow-lg transition-all duration-200 ${
+                  isDateBlocked || submitting
                     ? 'bg-[#94A3B8] shadow-none cursor-not-allowed'
                     : 'bg-[#0D9488] shadow-[#0D9488]/25 hover:bg-[#0F766E] hover:-translate-y-0.5 cursor-pointer'
                 }`}
               >
-                تأكيد الحجز وإصدار رسالة واتساب
+                {submitting && <Loader2 className="h-4 w-4 animate-spin" />}
+                <span>{submitting ? 'جاري تسجيل الحجز في الشيت...' : 'تأكيد الحجز وإصدار رسالة واتساب'}</span>
               </button>
             </div>
           </form>
@@ -868,7 +991,10 @@ export function BookingModal({
               <div className="text-center sm:text-right">
                 <div className="inline-flex items-center gap-1.5 text-sm font-bold text-[#0F766E] mb-1">
                   <CheckCircle2 className="h-4 w-4" />
-                  <span>تم تسجيل أولوية الحجز للطفل {confirmedEntry.childName}</span>
+                  <span>
+                    تم تسجيل أولوية الحجز للطفل {confirmedEntry.childName}{' '}
+                    {confirmedEntry.visitType === 'followup' && '(إعادة عرض)'}
+                  </span>
                 </div>
                 <p className="text-sm text-[#35516B] tabular-nums">
                   الموعد: <strong>{formatTimeArabic(confirmedEntry.appointmentTime)}</strong> ·
@@ -879,6 +1005,41 @@ export function BookingModal({
                 </p>
               </div>
             </div>
+
+            {confirmedResult?.patientCode && (
+              <div className="rounded-2xl bg-[#FFFBEB] border border-[#F59E0B]/35 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="flex items-start gap-3">
+                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#FEF3C7] text-[#B45309]">
+                    <KeyRound className="h-5 w-5" />
+                  </div>
+                  <div>
+                    <p className="text-xs font-bold text-[#92400E]">
+                      حفاظًا على سرية وخصوصية بياناتك — كود المتابعة الشخصي الخاص بيك أنت بس:
+                    </p>
+                    <p className="mt-1 text-lg font-extrabold tracking-[0.25em] text-[#0F2942] tabular-nums">
+                      {confirmedResult.patientCode}
+                    </p>
+                    <p className="text-[11px] text-[#78350F] mt-0.5">
+                      تم حفظه تلقائيًا على هذا الهاتف، واحتفظ به للدخول إلى «متابعة العلاج وردود الطبيب السرية» من أي جهاز.
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    try {
+                      await navigator.clipboard.writeText(confirmedResult.patientCode || '');
+                      setCopiedSecret(true);
+                      setTimeout(() => setCopiedSecret(false), 2000);
+                    } catch {}
+                  }}
+                  className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-white border border-[#F59E0B]/40 px-3.5 py-2 text-xs font-bold text-[#92400E] hover:bg-[#FEF3C7] shrink-0 cursor-pointer"
+                >
+                  {copiedSecret ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+                  <span>{copiedSecret ? 'تم النسخ' : 'نسخ الكود'}</span>
+                </button>
+              </div>
+            )}
 
             {(() => {
               const waText = buildWhatsappMessage(confirmedEntry, settings.showPrices);

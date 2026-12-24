@@ -2,6 +2,8 @@ export type PriorityLevel = 'urgent' | 'standard' | 'followup';
 
 export type BookingStatus = 'confirmed' | 'postponed' | 'in_room' | 'completed' | 'cancelled';
 
+export type ArrivalStatus = 'waiting' | 'present' | 'skipped' | 'arrived_after_grace';
+
 export type PaymentMethod =
   | 'clinic'
   | 'vodafone_cash'
@@ -10,6 +12,10 @@ export type PaymentMethod =
   | 'instapay';
 
 export type PaymentStatus = 'unpaid_clinic' | 'pending_verification' | 'paid';
+
+export type NotificationMode = 'basic' | 'all' | 'off';
+
+export type ImprovementStatus = 'improved' | 'no_change' | 'worsened';
 
 export interface ServiceItem {
   id: string;
@@ -25,8 +31,17 @@ export interface ServiceItem {
   featured?: boolean;
 }
 
+export interface DayOverride {
+  closed?: boolean;
+  cap?: number;
+  compressed?: boolean;
+  reason?: string;
+}
+
 export interface Booking {
   id: string;
+  visitType?: 'exam' | 'followup';
+  parentBookingId?: string;
   childName: string;
   childAge: string;
   parentName: string;
@@ -44,19 +59,29 @@ export interface Booking {
   paymentMethod?: PaymentMethod;
   paymentStatus?: PaymentStatus;
   paymentRef?: string;
-  paymentProofUrl?: string; // Drive link stored in Google Sheets
-  paymentProofDataUrl?: string; // Local preview thumbnail (compressed JPEG)
-  enteredAt?: number; // When doctor tapped "دخول الكشف"
-  completedAt?: number; // When patient finished & was crossed off
+  paymentProofUrl?: string;
+  paymentProofDataUrl?: string;
+  enteredAt?: number;
+  completedAt?: number;
+  arrivalStatus?: ArrivalStatus;
+  arrivedAt?: number;
+  skipCount?: number;
+  graceUntil?: number;
+  graceMinutes?: number;
+  transferPendingConfirm?: boolean;
+  transferredFromDate?: string;
+  sortPriorityRank?: number;
+  sortMinutes?: number;
+  sortBookedAt?: number;
 }
 
 export interface QueueEntry extends Booking {
   queueNumber: number;
-  reminderCallTime: string; // HH:mm (1 hour before)
-  arriveByTime: string; // HH:mm (5 minutes before)
+  reminderCallTime: string;
+  arriveByTime: string;
   patientsAhead: number;
   estimatedWaitMinutes: number;
-  estimatedEnterTime: string; // HH:mm dynamic live estimate
+  estimatedEnterTime: string;
   isAlmostTurn: boolean;
   turnAlertLabel: string;
 }
@@ -76,19 +101,6 @@ export interface ClinicAnnouncement {
   category: 'hours' | 'vaccine' | 'notice';
 }
 
-export interface ClinicSettings {
-  bookingOpen: boolean;
-  dailyCap: number;
-  staffPin: string;
-  showPrices: boolean;
-  serviceFees: Record<string, number>;
-  paymentEnabled: boolean;
-  vodafoneCashNumber: string;
-  orangeCashNumber: string;
-  etisalatCashNumber: string;
-  instapayHandle: string;
-}
-
 export interface ParentReview {
   id: string;
   parentName: string;
@@ -99,8 +111,54 @@ export interface ParentReview {
   createdAt: number;
 }
 
+export interface PatientCodeRecord {
+  phone: string;
+  code: string;
+  createdAt: number;
+  expiresAt: number;
+  blocked: boolean;
+  expired: boolean;
+}
+
+export interface PatientFeedback {
+  id: string;
+  bookingId: string;
+  phone: string;
+  childName: string;
+  parentName: string;
+  serviceTitle: string;
+  createdAt: number;
+  improvementStatus?: ImprovementStatus;
+  followupNote?: string;
+  photoUrl?: string;
+  audioUrl?: string;
+  rating?: number;
+  reviewComment?: string;
+  doctorReply?: string;
+  showOnHonorBoard?: boolean;
+}
+
+export interface ClinicSettings {
+  bookingOpen: boolean;
+  dailyCap: number;
+  maxAdvanceDays: number;
+  codeExpiryDays: number;
+  followupDurationMinutes: number;
+  staffPin: string;
+  showPrices: boolean;
+  serviceFees: Record<string, number>;
+  paymentEnabled: boolean;
+  vodafoneCashNumber: string;
+  orangeCashNumber: string;
+  etisalatCashNumber: string;
+  instapayHandle: string;
+  dayOverrides?: Record<string, DayOverride>;
+  announcements?: ClinicAnnouncement[] | null;
+  honorReviews?: ParentReview[];
+}
+
 export interface WeeklyScheduleItem {
-  dayIndex: number; // 0 = Sun ... 6 = Sat
+  dayIndex: number;
   dayName: string;
   hours: string;
   isClosed?: boolean;
@@ -124,7 +182,9 @@ export interface CommonIllnessItem {
 }
 
 export interface NotificationPrefs {
+  mode: NotificationMode;
   enabled: boolean;
   phone: string;
   intervalMinutes: 15 | 30 | 60;
+  soundUnlocked?: boolean;
 }

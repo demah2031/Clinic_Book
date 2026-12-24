@@ -7,6 +7,7 @@ import {
   getTodayIso,
   shiftTime,
 } from '../data/clinicData';
+import { playClinicSound, stopClinicAudio } from '../utils/soundPlayer';
 
 interface IncomingCallPreviewProps {
   isOpen: boolean;
@@ -39,27 +40,25 @@ export function IncomingCallPreview({
   const reminderCallTime = shiftTime(appointmentTime, -60);
 
   const stopAllAudio = () => {
+    stopClinicAudio();
     if (audioRef.current) {
       audioRef.current.pause();
-    }
-    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-      window.speechSynthesis.cancel();
     }
   };
 
   const playForMode = (targetMode: 'fixed_1h' | 'dynamic') => {
     stopAllAudio();
-    if (targetMode === 'fixed_1h' && audioUrl && audioRef.current) {
-      audioRef.current.currentTime = 0;
-      audioRef.current.playbackRate = playbackSpeed;
-      audioRef.current.preservesPitch = true;
-      audioRef.current.play().catch(() => {});
+    if (targetMode === 'fixed_1h') {
+      const useCustom = Boolean(hasCustomAudio && audioUrl);
+      playClinicSound(useCustom && audioUrl ? audioUrl : 'reminder_1_hour', {
+        speed: playbackSpeed,
+        isCustomUrl: useCustom,
+        fallbackSpeech: CLINIC_INFO.voiceReminderScript,
+      });
       return;
     }
     if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-      const sentence =
-        targetMode === 'dynamic' ? remaining.spokenSentence : CLINIC_INFO.voiceReminderScript;
-      const utter = new SpeechSynthesisUtterance(sentence);
+      const utter = new SpeechSynthesisUtterance(remaining.spokenSentence);
       utter.lang = 'ar-EG';
       utter.rate = playbackSpeed;
       window.speechSynthesis.speak(utter);

@@ -1,10 +1,12 @@
 import {
+  ArrivalStatus,
   Booking,
   BookingStatus,
   ClinicAnnouncement,
   ClinicSettings,
   CommonIllnessItem,
   EmergencyGuideItem,
+  ImprovementStatus,
   PaymentMethod,
   PaymentStatus,
   PriorityLevel,
@@ -16,15 +18,64 @@ import heroClinicImg from '../assets/images/hero_pediatric_clinic_1797995079548.
 import newbornCareImg from '../assets/images/service_newborn_care_1797995078849.jpg';
 import vaccinationsImg from '../assets/images/service_vaccinations_1797995079832.jpg';
 import growthCheckupImg from '../assets/images/service_growth_checkup_1797995078922.jpg';
+import galleryWaitingImg from '../assets/images/gallery_waiting_lounge.jpg';
+import galleryFriendlyCheckupImg from '../assets/images/gallery_friendly_checkup.jpg';
 
 export const CLINIC_IMAGES = {
   heroClinic: heroClinicImg,
   newbornCare: newbornCareImg,
   vaccinations: vaccinationsImg,
   growthCheckup: growthCheckupImg,
+  galleryWaiting: galleryWaitingImg,
+  galleryCheckup: galleryFriendlyCheckupImg,
 };
 
-export const DEFAULT_REMINDER_AUDIO_URL = `${import.meta.env.BASE_URL}assets/aistudio/Generated_Audio_December_23__2026_-_12_42PM_f7a3a538.wav`;
+export const CLINIC_GALLERY = [
+  {
+    id: 'gal-1',
+    title: 'استقبال دافئ وابتسامة قبل الكشف',
+    subtitle: 'بيئة هادئة تكسر رهبة الطفل من العيادة منذ اللحظة الأولى',
+    badge: 'غرفة الكشف',
+    image: galleryFriendlyCheckupImg,
+  },
+  {
+    id: 'gal-2',
+    title: 'صالة انتظار آمنة وركن ألعاب للأطفال',
+    subtitle: 'مصممة لراحة الأهل والأطفال مع دخول منظم بأولوية الحجز',
+    badge: 'صالة الانتظار',
+    image: galleryWaitingImg,
+  },
+  {
+    id: 'gal-3',
+    title: 'فحص شامل ومحبب لكل الأعمار',
+    subtitle: 'متابعة دقيقة للحرارة والصدر والأذن مع شرح مبسط لولي الأمر',
+    badge: 'كشف عام',
+    image: heroClinicImg,
+  },
+  {
+    id: 'gal-4',
+    title: 'رعاية خاصة لحديثي الولادة',
+    subtitle: 'فحص الصفراء والرضاعة والوزن بعناية كاملة منذ اليوم الأول',
+    badge: 'حديثو الولادة',
+    image: newbornCareImg,
+  },
+  {
+    id: 'gal-5',
+    title: 'قياس النمو ومنحنيات الطول والوزن',
+    subtitle: 'متابعة منتظمة لنمو طفلك البدني والحركي في كل مرحلة',
+    badge: 'متابعة النمو',
+    image: growthCheckupImg,
+  },
+  {
+    id: 'gal-6',
+    title: 'تطعيمات بدون قلق',
+    subtitle: 'تجربة لطيفة وتشجيع للطفل مع تذكير بمواعيد الجرعات القادمة',
+    badge: 'التطعيمات',
+    image: vaccinationsImg,
+  },
+];
+
+export const DEFAULT_REMINDER_AUDIO_URL = `${import.meta.env.BASE_URL}assets/sounds/02_reminder_1_hour.mp3`;
 
 export const CLINIC_INFO = {
   brandShort: 'عيادة د. رضوان',
@@ -67,6 +118,20 @@ export const DEFAULT_SERVICE_FEES: Record<string, number> = {
   'growth-tracking': 300,
   nutrition: 320,
   'urgent-consult': 420,
+  followup: 150,
+};
+
+export const ARRIVAL_STATUS_LABEL: Record<ArrivalStatus, string> = {
+  waiting: 'في الطريق',
+  present: 'حاضر في العيادة',
+  skipped: 'تخطى دوره',
+  arrived_after_grace: 'حضر بعد المهلة',
+};
+
+export const IMPROVEMENT_STATUS_LABEL: Record<ImprovementStatus, string> = {
+  improved: 'تحسن الطفل',
+  no_change: 'لا يوجد تغيير',
+  worsened: 'ساءت الحالة / صعوبة في الدواء',
 };
 
 export const PAYMENT_METHOD_LABEL: Record<PaymentMethod, string> = {
@@ -94,16 +159,21 @@ export const BOOKING_STATUS_LABEL: Record<BookingStatus, string> = {
 export const DEFAULT_SETTINGS: ClinicSettings = {
   bookingOpen: true,
   dailyCap: 25,
-  // Demo reception PIN — change inside Google Apps Script or code before production use
+  maxAdvanceDays: 14,
+  codeExpiryDays: 30,
+  followupDurationMinutes: 12,
+  // Demo reception PIN — verified on server in production
   staffPin: '1234',
   showPrices: true,
   serviceFees: { ...DEFAULT_SERVICE_FEES },
   paymentEnabled: true,
-  // Demo placeholders — replace with real clinic numbers from Doctor Dashboard
   vodafoneCashNumber: '0100 555 2480',
   orangeCashNumber: '0120 555 2480',
   etisalatCashNumber: '0110 555 2480',
   instapayHandle: 'dr.radwan@instapay',
+  dayOverrides: {},
+  announcements: null,
+  honorReviews: [],
 };
 
 export function getServiceFee(serviceId: string, settings?: ClinicSettings): number {
@@ -729,39 +799,80 @@ export function getBookedSlotsForDate(bookings: Booking[], date: string): Set<st
   return set;
 }
 
-export function getServiceDurationMinutes(serviceId: string): number {
+export function getServiceDurationMinutes(
+  serviceId: string,
+  visitType?: 'exam' | 'followup',
+  settings?: ClinicSettings
+): number {
+  if (visitType === 'followup' || serviceId === 'followup') {
+    const d = Number(settings?.followupDurationMinutes);
+    return d >= 10 && d <= 15 ? d : 12;
+  }
   return SERVICES.find((s) => s.id === serviceId)?.durationMinutes ?? 20;
 }
 
-export function computePriorityQueue(bookings: Booking[], nowMs = Date.now()): QueueEntry[] {
+export function getMaxBookingDateIso(settings?: ClinicSettings): string {
+  const maxAdv = Math.max(1, Math.min(90, Number(settings?.maxAdvanceDays) || 14));
+  const now = new Date();
+  const dt = new Date(now.getFullYear(), now.getMonth(), now.getDate() + maxAdv);
+  return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(
+    dt.getDate()
+  ).padStart(2, '0')}`;
+}
+
+export function getDateEffectiveRules(isoDate: string, settings?: ClinicSettings): {
+  closed: boolean;
+  cap: number;
+  compressed: boolean;
+  reason?: string;
+} {
+  const ov = settings?.dayOverrides?.[isoDate];
+  const baseCap = Math.max(5, Math.min(80, Number(settings?.dailyCap) || 25));
+  const closed = Boolean(ov?.closed) || isDateFriday(isoDate);
+  const cap = ov?.cap && ov.cap > 0 ? ov.cap : baseCap;
+  return {
+    closed,
+    cap,
+    compressed: Boolean(ov?.compressed),
+    reason: ov?.reason,
+  };
+}
+
+export function computePriorityQueue(
+  bookings: Booking[],
+  nowMs = Date.now(),
+  settings?: ClinicSettings
+): QueueEntry[] {
   const active = bookings
     .filter((b) => b.status !== 'cancelled' && b.status !== 'completed')
     .slice()
     .sort((a, b) => {
-      // In-room patient always leads visually
       if (a.status === 'in_room' && b.status !== 'in_room') return -1;
       if (b.status === 'in_room' && a.status !== 'in_room') return 1;
-      // Group by date
       if (a.date !== b.date) return a.date.localeCompare(b.date);
-      // Priority rank (urgent first)
-      const rankDiff = PRIORITY_META[a.priority].rank - PRIORITY_META[b.priority].rank;
-      if (rankDiff !== 0) return rankDiff;
-      // Earliest appointment time
-      const timeDiff = timeToMinutes(a.appointmentTime) - timeToMinutes(b.appointmentTime);
-      if (timeDiff !== 0) return timeDiff;
-      // Tie-breaker: FIFO booking timestamp
-      return a.bookedAt - b.bookedAt;
+      const rankA =
+        typeof a.sortPriorityRank === 'number' ? a.sortPriorityRank : PRIORITY_META[a.priority].rank;
+      const rankB =
+        typeof b.sortPriorityRank === 'number' ? b.sortPriorityRank : PRIORITY_META[b.priority].rank;
+      if (rankA !== rankB) return rankA - rankB;
+      const minsA =
+        typeof a.sortMinutes === 'number' ? a.sortMinutes : timeToMinutes(a.appointmentTime);
+      const minsB =
+        typeof b.sortMinutes === 'number' ? b.sortMinutes : timeToMinutes(b.appointmentTime);
+      if (minsA !== minsB) return minsA - minsB;
+      const baA = typeof a.sortBookedAt === 'number' ? a.sortBookedAt : a.bookedAt;
+      const baB = typeof b.sortBookedAt === 'number' ? b.sortBookedAt : b.bookedAt;
+      return baA - baB;
     });
 
   const nowDate = new Date(nowMs);
   const nowMinutes = nowDate.getHours() * 60 + nowDate.getMinutes();
   const todayIso = getTodayIso();
 
-  // Dynamic cumulative wait tracker per date
   const cumulativeByDate: Record<string, { baseMinutes: number; aheadCount: number }> = {};
 
   return active.map((entry, idx) => {
-    const duration = getServiceDurationMinutes(entry.serviceId);
+    const duration = getServiceDurationMinutes(entry.serviceId, entry.visitType, settings);
     const isInRoom = entry.status === 'in_room';
 
     if (!cumulativeByDate[entry.date]) {

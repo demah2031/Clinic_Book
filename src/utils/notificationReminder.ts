@@ -1,27 +1,32 @@
 import { NotificationPrefs, QueueEntry } from '../types/clinic';
 import { formatTimeArabic } from '../data/clinicData';
+import { triggerClinicVibration } from './soundPlayer';
 
-const NOTIF_PREFS_KEY = 'radwan_clinic_notif_prefs_v1';
+const NOTIF_PREFS_KEY = 'radwan_clinic_notif_prefs_v2';
 
 export function loadNotificationPrefs(): NotificationPrefs {
   try {
-    const raw = localStorage.getItem(NOTIF_PREFS_KEY);
+    const raw = localStorage.getItem(NOTIF_PREFS_KEY) || localStorage.getItem('radwan_clinic_notif_prefs_v1');
     if (raw) {
-      const parsed = JSON.parse(raw) as NotificationPrefs;
-      if (parsed && typeof parsed.enabled === 'boolean') return parsed;
+      const parsed = JSON.parse(raw) as Partial<NotificationPrefs>;
+      if (parsed && typeof parsed.enabled === 'boolean') {
+        return {
+          mode: parsed.mode || (parsed.enabled ? 'basic' : 'off'),
+          enabled: parsed.mode ? parsed.mode !== 'off' : parsed.enabled,
+          phone: parsed.phone || '',
+          intervalMinutes: parsed.intervalMinutes === 15 || parsed.intervalMinutes === 60 ? parsed.intervalMinutes : 30,
+          soundUnlocked: Boolean(parsed.soundUnlocked),
+        };
+      }
     }
-  } catch {
-    // Ignore storage error
-  }
-  return { enabled: false, phone: '', intervalMinutes: 30 };
+  } catch {}
+  return { mode: 'basic', enabled: true, phone: '', intervalMinutes: 30, soundUnlocked: false };
 }
 
 export function saveNotificationPrefs(prefs: NotificationPrefs) {
   try {
     localStorage.setItem(NOTIF_PREFS_KEY, JSON.stringify(prefs));
-  } catch {
-    // Ignore storage error
-  }
+  } catch {}
 }
 
 export function isNotificationsSupported(): boolean {
@@ -39,28 +44,35 @@ export async function requestNotificationPermission(): Promise<NotificationPermi
   }
 }
 
-export async function showClinicNotification(title: string, body: string) {
+export async function showClinicNotification(
+  title: string,
+  body: string,
+  opts?: { vibrate?: boolean; tag?: string }
+) {
+  if (opts?.vibrate !== false) {
+    triggerClinicVibration([220, 100, 220, 100, 300]);
+  }
   if (!isNotificationsSupported() || Notification.permission !== 'granted') return false;
-  const options: NotificationOptions = {
+  const options = {
     body,
     icon: './pwa-192x192.png',
     badge: './pwa-192x192.png',
-    dir: 'rtl',
+    dir: 'rtl' as NotificationDirection,
     lang: 'ar',
-    tag: 'radwan-clinic-booking',
+    tag: opts?.tag || 'radwan-clinic-booking',
+    vibrate: [220, 100, 220, 100, 300],
+    requireInteraction: true,
   };
 
   try {
     if ('serviceWorker' in navigator) {
       const reg = await navigator.serviceWorker.ready;
       if (reg && typeof reg.showNotification === 'function') {
-        await reg.showNotification(title, options);
+        await reg.showNotification(title, options as NotificationOptions);
         return true;
       }
     }
-  } catch {
-    // Fall back to window Notification
-  }
+  } catch {}
 
   try {
     new Notification(title, options);
@@ -86,7 +98,9 @@ export function buildPeriodicReminderBody(
 
 export function playSoftReceptionChime() {
   try {
-    const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
     if (!AudioCtx) return;
     const ctx = new AudioCtx();
     const now = ctx.currentTime;
@@ -103,7 +117,5 @@ export function playSoftReceptionChime() {
       osc.start(now + idx * 0.11);
       osc.stop(now + idx * 0.11 + 0.38);
     });
-  } catch {
-    // Audio playback blocked or unsupported
-  }
+  } catch {}
 }

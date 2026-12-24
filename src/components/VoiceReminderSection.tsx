@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import { CLINIC_INFO } from '../data/clinicData';
 import { UploadedAudioMeta } from '../types/clinic';
+import { playClinicSound, stopClinicAudio } from '../utils/soundPlayer';
 import { PlayfulStarSvg, WaveDividerGentle } from './PlayfulShapes';
 
 interface VoiceReminderSectionProps {
@@ -71,35 +72,22 @@ export function VoiceReminderSection({
   };
 
   const togglePlayback = () => {
-    if (audioUrl && audioRef.current) {
-      if (isPlaying) {
-        audioRef.current.pause();
-        setIsPlaying(false);
-      } else {
-        audioRef.current.playbackRate = playbackSpeed;
-        audioRef.current.preservesPitch = true;
-        audioRef.current.play().catch(() => setIsPlaying(false));
-        setIsPlaying(true);
-      }
+    if (isPlaying) {
+      stopClinicAudio();
+      if (audioRef.current) audioRef.current.pause();
+      setIsPlaying(false);
       return;
     }
 
-    // Friendly Arabic Speech fallback when no custom file uploaded yet
-    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-      if (isPlaying) {
-        window.speechSynthesis.cancel();
-        setIsPlaying(false);
-      } else {
-        window.speechSynthesis.cancel();
-        const utter = new SpeechSynthesisUtterance(CLINIC_INFO.voiceReminderScript);
-        utter.lang = 'ar-EG';
-        utter.rate = playbackSpeed;
-        utter.onend = () => setIsPlaying(false);
-        utter.onerror = () => setIsPlaying(false);
-        setIsPlaying(true);
-        window.speechSynthesis.speak(utter);
-      }
-    }
+    setIsPlaying(true);
+    const useCustom = Boolean(audioMeta && audioUrl);
+    playClinicSound(useCustom && audioUrl ? audioUrl : 'reminder_1_hour', {
+      speed: playbackSpeed,
+      isCustomUrl: useCustom,
+      fallbackSpeech: CLINIC_INFO.voiceReminderScript,
+    }).then(() => {
+      setIsPlaying(false);
+    });
   };
 
   const formatSize = (bytes: number) => {
