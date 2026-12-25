@@ -113,15 +113,21 @@ export function fetchPatientPortalFromGas(phone: string, code?: string): Promise
   return postToGas({ action: 'patient_portal', phone, ...(code ? { code } : {}) });
 }
 
+export function issuePatientCodeInGas(phone: string, preferredCode: string): Promise<GasResponse> {
+  return postToGas({ action: 'issue_patient_code', phone, patientCode: preferredCode });
+}
+
 export function createBookingInGas(
   booking: Omit<Booking, 'id' | 'bookedAt' | 'status' | 'postponeCount'>,
-  proof?: { base64: string; mimeType: string; fileName: string }
+  proof?: { base64: string; mimeType: string; fileName: string },
+  patientCode?: string
 ): Promise<GasResponse> {
   const { paymentProofDataUrl: _omitLocalPreview, ...cleanBooking } = booking;
   void _omitLocalPreview;
   return postToGas({
     action: 'create',
     ...cleanBooking,
+    ...(patientCode ? { patientCode } : {}),
     ...(proof
       ? {
           paymentProofBase64: proof.base64,

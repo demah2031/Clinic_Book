@@ -759,7 +759,8 @@ export function normalizeEgyptianPhone(raw: string): string {
   return digits;
 }
 
-export function timeToMinutes(hhmm: string): number {
+export function timeToMinutes(hhmm?: string | null): number {
+  if (!hhmm || typeof hhmm !== 'string') return 16 * 60;
   const [hStr, mStr] = hhmm.split(':');
   const h = Number(hStr);
   const m = Number(mStr);
@@ -778,7 +779,8 @@ export function shiftTime(hhmm: string, deltaMinutes: number): string {
   return minutesToTime(timeToMinutes(hhmm) + deltaMinutes);
 }
 
-export function formatTimeArabic(hhmm: string): string {
+export function formatTimeArabic(hhmm?: string | null): string {
+  if (!hhmm || typeof hhmm !== 'string') return '';
   const [hStr, mStr] = hhmm.split(':');
   let h = Number(hStr);
   const m = Number(mStr);

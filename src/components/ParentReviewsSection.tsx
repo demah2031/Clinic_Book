@@ -118,7 +118,7 @@ export function ParentReviewsSection({ honorReviews }: ParentReviewsSectionProps
               بعد الكشف يمكنك إرسال تقييمك وملاحظاتك من قسم «حجزي» بكودك السري، ويختار الطبيب التعليقات البناءة لنشرها هنا.
             </span>
           </div>
-          <a href="#my-booking" className="font-bold text-[#0D9488] hover:underline">
+          <a href="#/my-booking" className="font-bold text-[#0D9488] hover:underline">
             انتقل إلى بوابة حجزي
           </a>
         </div>

@@ -1,3 +1,5 @@
+import { ambientMusic } from './ambientMusic';
+
 export type ClinicSoundKey =
   | 'booking_confirmed'
   | 'reminder_1_hour'
@@ -122,38 +124,47 @@ export async function playClinicSound(
   const token = playSequenceToken;
   const speed = options?.speed ?? 1.1;
 
-  if (options?.vibrate) {
-    triggerClinicVibration([220, 90, 220, 90, 280]);
-  }
+  ambientMusic.pauseForAlert();
+  try {
+    if (options?.vibrate) {
+      triggerClinicVibration([220, 90, 220, 90, 280]);
+    }
 
-  if (!options?.skipChime) {
-    await playSingleUrl(ATTENTION_CHIME_URL, 1, token);
-    if (token !== playSequenceToken) return false;
-  }
+    if (!options?.skipChime) {
+      await playSingleUrl(ATTENTION_CHIME_URL, 1, token);
+      if (token !== playSequenceToken) return false;
+    }
 
-  const targetUrl =
-    options?.isCustomUrl || keyOrCustomUrl.startsWith('blob:') || keyOrCustomUrl.startsWith('http')
-      ? keyOrCustomUrl
-      : SOUND_FILE_MAP[keyOrCustomUrl as ClinicSoundKey];
+    const targetUrl =
+      options?.isCustomUrl || keyOrCustomUrl.startsWith('blob:') || keyOrCustomUrl.startsWith('http')
+        ? keyOrCustomUrl
+        : SOUND_FILE_MAP[keyOrCustomUrl as ClinicSoundKey];
 
-  if (targetUrl) {
-    const ok = await playSingleUrl(targetUrl, speed, token);
-    if (ok) return true;
-  }
+    if (targetUrl) {
+      const ok = await playSingleUrl(targetUrl, speed, token);
+      if (ok) return true;
+    }
 
-  if (
-    token === playSequenceToken &&
-    options?.fallbackSpeech &&
-    typeof window !== 'undefined' &&
-    'speechSynthesis' in window
-  ) {
-    try {
-      const utter = new SpeechSynthesisUtterance(options.fallbackSpeech);
-      utter.lang = 'ar-EG';
-      utter.rate = speed;
-      window.speechSynthesis.speak(utter);
-      return true;
-    } catch {}
+    if (
+      token === playSequenceToken &&
+      options?.fallbackSpeech &&
+      typeof window !== 'undefined' &&
+      'speechSynthesis' in window
+    ) {
+      try {
+        await new Promise<void>((resolve) => {
+          const utter = new SpeechSynthesisUtterance(options.fallbackSpeech!);
+          utter.lang = 'ar-EG';
+          utter.rate = speed;
+          utter.onend = () => resolve();
+          utter.onerror = () => resolve();
+          window.speechSynthesis.speak(utter);
+        });
+        return true;
+      } catch {}
+    }
+    return false;
+  } finally {
+    ambientMusic.resumeAfterAlert();
   }
-  return false;
 }

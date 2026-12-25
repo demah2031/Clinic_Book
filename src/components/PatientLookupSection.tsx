@@ -9,6 +9,10 @@ import {
   CheckCircle2,
   ClipboardList,
   Clock,
+  Copy,
+  Check,
+  Eye,
+  EyeOff,
   KeyRound,
   Loader2,
   Lock,
@@ -30,6 +34,7 @@ import {
   ARRIVAL_STATUS_LABEL,
   buildWhatsappMessage,
   buildWhatsappUrl,
+  CLINIC_INFO,
   compressReceiptImage,
   formatTimeArabic,
   getBookedSlotsForDate,
@@ -83,6 +88,7 @@ interface PatientLookupSectionProps {
   onLookupPhoneChange: (val: string) => void;
   onSearchPortal: (phone: string, code?: string) => Promise<void>;
   onSavePatientCode: (code: string) => Promise<void>;
+  onIssuePatientCode: () => Promise<string | void>;
   onForgetPatientCode: () => void;
   onPatientCheckin: (id: string) => Promise<void>;
   onPatientSkipTurn: (id: string) => Promise<void>;
@@ -132,6 +138,7 @@ export function PatientLookupSection({
   onLookupPhoneChange,
   onSearchPortal,
   onSavePatientCode,
+  onIssuePatientCode,
   onForgetPatientCode,
   onPatientCheckin,
   onPatientSkipTurn,
@@ -147,6 +154,12 @@ export function PatientLookupSection({
   const [actionError, setActionError] = useState<string | null>(null);
   const [notifFeedback, setNotifFeedback] = useState<string | null>(null);
   const [codeInput, setCodeInput] = useState(savedPatientCode);
+  const [showCode, setShowCode] = useState(false);
+  const [issuingCode, setIssuingCode] = useState(false);
+  const [secretSectionError, setSecretSectionError] = useState<string | null>(null);
+  const [revealedPair, setRevealedPair] = useState<{ phone: string; code: string } | null>(null);
+  const [copiedPair, setCopiedPair] = useState(false);
+  const [submittedPhone, setSubmittedPhone] = useState('');
   const [busyActionId, setBusyActionId] = useState<string | null>(null);
   const [nowTick, setNowTick] = useState(() => Date.now());
 
@@ -192,19 +205,64 @@ export function PatientLookupSection({
     return () => window.clearInterval(id);
   }, []);
 
-  const normalizedSearch = normalizeEgyptianPhone(lookupPhone);
-  const hasSearched = normalizedSearch.length >= 6;
+  const normalizedSearch = submittedPhone;
+  const hasSearched = submittedPhone.length === 11;
 
-  // Prefer server-verified portal data; fall back to local bookings only when GAS is offline/demo
-  const effectiveQueueEntries =
-    portalQueue.length > 0
-      ? portalQueue
-      : queue.filter((q) => normalizeEgyptianPhone(q.phone) === normalizedSearch);
+  // Auto-open results when portal data arrives for a valid 11-digit phone jumped from booking/queue
+  useEffect(() => {
+    const cleanInput = normalizeEgyptianPhone(lookupPhone);
+    if (
+      cleanInput.length === 11 &&
+      submittedPhone !== cleanInput &&
+      (portalBookings.some((b) => normalizeEgyptianPhone(b.phone) === cleanInput) ||
+        portalQueue.some((q) => normalizeEgyptianPhone(q.phone) === cleanInput))
+    ) {
+      setSubmittedPhone(cleanInput);
+    }
+  }, [lookupPhone, portalBookings, portalQueue, submittedPhone]);
+
+  // Prefer server-verified portal data enriched with locally computed ETA/alert fallbacks
+  const queueById = new Map(queue.map((q) => [q.id, q]));
+  const effectiveQueueEntries: QueueEntry[] =
+    portalQueue.length > 0 && hasSearched
+      ? portalQueue.map((entry) => {
+          const computed = queueById.get(entry.id);
+          const fallbackEnter = entry.estimatedEnterTime || computed?.estimatedEnterTime || entry.appointmentTime || '16:00';
+          const patientsAhead =
+            typeof entry.patientsAhead === 'number'
+              ? entry.patientsAhead
+              : computed?.patientsAhead ?? 0;
+          return {
+            ...computed,
+            ...entry,
+            estimatedEnterTime: fallbackEnter,
+            reminderCallTime: entry.reminderCallTime || computed?.reminderCallTime || fallbackEnter,
+            arriveByTime: entry.arriveByTime || computed?.arriveByTime || fallbackEnter,
+            patientsAhead,
+            estimatedWaitMinutes:
+              typeof entry.estimatedWaitMinutes === 'number'
+                ? entry.estimatedWaitMinutes
+                : computed?.estimatedWaitMinutes ?? 0,
+            isAlmostTurn:
+              typeof entry.isAlmostTurn === 'boolean'
+                ? entry.isAlmostTurn
+                : computed?.isAlmostTurn ?? false,
+            turnAlertLabel:
+              entry.turnAlertLabel ||
+              computed?.turnAlertLabel ||
+              (entry.status === 'in_room' ? 'داخل الكشف الآن' : `أمامك ${patientsAhead} حالات`),
+          };
+        })
+      : hasSearched
+      ? queue.filter((q) => normalizeEgyptianPhone(q.phone) === normalizedSearch)
+      : [];
 
   const effectiveBookings =
-    portalBookings.length > 0
+    portalBookings.length > 0 && hasSearched
       ? portalBookings
-      : allBookings.filter((b) => normalizeEgyptianPhone(b.phone) === normalizedSearch);
+      : hasSearched
+      ? allBookings.filter((b) => normalizeEgyptianPhone(b.phone) === normalizedSearch)
+      : [];
 
   const matchedCancelledBookings = effectiveBookings.filter((b) => b.status === 'cancelled');
   const completedBookingsForPhone = effectiveBookings.filter((b) => b.status === 'completed');
@@ -224,16 +282,29 @@ export function PatientLookupSection({
     e.preventDefault();
     setFeedbackMsg(null);
     setActionError(null);
+    setSecretSectionError(null);
     setConfirmCancelId(null);
-    await onSearchPortal(lookupPhone, codeInput || undefined);
+    const cleanPhone = normalizeEgyptianPhone(lookupPhone);
+    if (cleanPhone.length !== 11) {
+      setSubmittedPhone('');
+      setActionError('يرجى إدخال رقم هاتف مكون من 11 رقمًا بالضبط (مثال: 01012345678).');
+      return;
+    }
+    setSubmittedPhone(cleanPhone);
+    await onSearchPortal(cleanPhone, codeInput || undefined);
   };
 
   const applySamplePhone = async (phone: string) => {
-    onLookupPhoneChange(phone);
+    const cleanPhone = normalizeEgyptianPhone(phone);
+    onLookupPhoneChange(cleanPhone);
     setFeedbackMsg(null);
     setActionError(null);
+    setSecretSectionError(null);
     setConfirmCancelId(null);
-    await onSearchPortal(phone, codeInput || undefined);
+    if (cleanPhone.length === 11) {
+      setSubmittedPhone(cleanPhone);
+      await onSearchPortal(cleanPhone, codeInput || undefined);
+    }
   };
 
   const runAction = async (id: string, fn: () => Promise<void> | void, msg?: string) => {
@@ -419,10 +490,15 @@ export function PatientLookupSection({
               <Phone className="pointer-events-none absolute right-4 top-1/2 -translate-y-1/2 h-5 w-5 text-[#4A6580]" />
               <input
                 type="tel"
+                inputMode="numeric"
                 dir="ltr"
+                maxLength={14}
                 value={lookupPhone}
                 onChange={(e) => {
-                  onLookupPhoneChange(e.target.value);
+                  const digits = e.target.value.replace(/\D/g, '');
+                  const normalized = digits.startsWith('20') && digits.length >= 12 ? `0${digits.slice(2)}` : digits;
+                  onLookupPhoneChange(normalized.slice(0, 11));
+                  setSubmittedPhone('');
                   setFeedbackMsg(null);
                   setActionError(null);
                   setNotifFeedback(null);
@@ -442,7 +518,7 @@ export function PatientLookupSection({
               ) : (
                 <Search className="h-5 w-5 shrink-0" />
               )}
-              <span>إظهار بياناتي</span>
+              <span>إدخال</span>
             </button>
           </form>
 
@@ -1063,34 +1139,190 @@ export function PatientLookupSection({
                     </div>
                   ) : !codeValid ? (
                     <div className="rounded-2xl bg-white border border-[#0F2942]/10 p-4 space-y-3">
-                      <p className="text-xs sm:text-sm font-bold text-[#0F2942]">
-                        حفاظًا على سرية وخصوصية بياناتك، أدخل الكود السري الخاص بك للدخول إلى المتابعة والردود الخاصة بك:
-                      </p>
-                      <div className="flex flex-wrap gap-2">
-                        <div className="relative flex-1 min-w-[160px]">
-                          <KeyRound className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 h-4 w-4 text-[#4A6580]" />
-                          <input
-                            type="password"
-                            dir="ltr"
-                            value={codeInput}
-                            onChange={(e) => setCodeInput(e.target.value)}
-                            placeholder="أدخل الكود (4 أرقام)"
-                            className="w-full rounded-xl border border-[#0F2942]/15 bg-[#F6FBFF] pr-9 pl-3 py-2.5 text-center text-base font-extrabold tracking-[0.25em] tabular-nums focus:border-[#0D9488] focus:outline-none"
-                          />
+                      {codeStatus === 'none' ? (
+                        <div className="space-y-3">
+                          <p className="text-xs sm:text-sm font-bold text-[#0F2942]">
+                            لا يوجد كود سري مرتبط بهذا الرقم بعد. اضغط بالأسفل لإظهار كود سري مقترن برقم هاتفك فورًا:
+                          </p>
+                          <button
+                            type="button"
+                            disabled={issuingCode}
+                            onClick={async () => {
+                              setActionError(null);
+                              setSecretSectionError(null);
+                              setFeedbackMsg(null);
+                              setIssuingCode(true);
+                              try {
+                                const created = await onIssuePatientCode();
+                                if (created) {
+                                  setCodeInput(created);
+                                  setRevealedPair({ phone: normalizedSearch, code: created });
+                                }
+                              } catch (err) {
+                                setSecretSectionError(
+                                  err instanceof Error ? err.message : 'تعذر إصدار الكود حاليًا.'
+                                );
+                              } finally {
+                                setIssuingCode(false);
+                              }
+                            }}
+                            className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#0D9488] px-5 py-2.5 text-xs sm:text-sm font-bold text-white hover:bg-[#0F766E] disabled:opacity-60 cursor-pointer"
+                          >
+                            {issuingCode ? (
+                              <Loader2 className="h-4 w-4 animate-spin" />
+                            ) : (
+                              <KeyRound className="h-4 w-4" />
+                            )}
+                            <span>عاوز الرقم السري (اطلب الكود الآن)</span>
+                          </button>
                         </div>
-                        <button
-                          type="button"
-                          onClick={() => onSavePatientCode(codeInput)}
-                          className="inline-flex items-center gap-1.5 rounded-xl bg-[#0D9488] px-5 py-2.5 text-xs font-bold text-white hover:bg-[#0F766E] cursor-pointer"
-                        >
-                          <Unlock className="h-4 w-4" />
-                          <span>فتح المتابعة السرية</span>
-                        </button>
-                      </div>
-                      {codeError && <p className="text-xs font-bold text-[#DC2626]">{codeError}</p>}
+                      ) : (
+                        <>
+                          <p className="text-xs sm:text-sm font-bold text-[#0F2942]">
+                            حفاظًا على سرية وخصوصية بياناتك، أدخل الكود السري الخاص بك للدخول إلى المتابعة والردود الخاصة بك:
+                          </p>
+                          <form
+                            onSubmit={(e) => {
+                              e.preventDefault();
+                              onSavePatientCode(codeInput);
+                            }}
+                            className="flex flex-wrap gap-2"
+                          >
+                            <div className="relative flex-1 min-w-[170px]">
+                              <KeyRound className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 h-4 w-4 text-[#4A6580]" />
+                              <input
+                                type={showCode ? 'text' : 'password'}
+                                inputMode="numeric"
+                                dir="ltr"
+                                maxLength={4}
+                                value={codeInput}
+                                onChange={(e) => setCodeInput(e.target.value.replace(/\D/g, '').slice(0, 4))}
+                                placeholder="أدخل الكود (4 أرقام)"
+                                className="w-full rounded-xl border border-[#0F2942]/15 bg-[#F6FBFF] px-9 py-2.5 text-center text-base font-extrabold tracking-[0.25em] tabular-nums focus:border-[#0D9488] focus:outline-none"
+                              />
+                              <button
+                                type="button"
+                                onClick={() => setShowCode((v) => !v)}
+                                aria-label={showCode ? 'إخفاء الكود' : 'إظهار الكود'}
+                                className="absolute left-2.5 top-1/2 -translate-y-1/2 text-[#4A6580] hover:text-[#0F2942] cursor-pointer"
+                              >
+                                {showCode ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                              </button>
+                            </div>
+                            <button
+                              type="submit"
+                              disabled={codeInput.trim().length !== 4 || portalLoading}
+                              className="inline-flex items-center gap-1.5 rounded-xl bg-[#0D9488] px-5 py-2.5 text-xs font-bold text-white hover:bg-[#0F766E] disabled:opacity-60 cursor-pointer"
+                            >
+                              <Unlock className="h-4 w-4" />
+                              <span>فتح المتابعة السرية</span>
+                            </button>
+                          </form>
+                          <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-xs">
+                            <span className="text-[#4A6580]">نسيت الكود السري أو تريده الآن؟</span>
+                            <button
+                              type="button"
+                              disabled={issuingCode}
+                              onClick={async () => {
+                                setActionError(null);
+                                setSecretSectionError(null);
+                                setFeedbackMsg(null);
+                                setIssuingCode(true);
+                                try {
+                                  const created = await onIssuePatientCode();
+                                  if (created) {
+                                    setCodeInput(created);
+                                    setRevealedPair({ phone: normalizedSearch, code: created });
+                                  }
+                                } catch (err) {
+                                  setSecretSectionError(
+                                    err instanceof Error ? err.message : 'تعذر إظهار الكود حاليًا.'
+                                  );
+                                } finally {
+                                  setIssuingCode(false);
+                                }
+                              }}
+                              className="inline-flex items-center gap-1.5 font-bold text-[#0D9488] hover:underline disabled:opacity-60 cursor-pointer"
+                            >
+                              {issuingCode ? (
+                                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                              ) : (
+                                <KeyRound className="h-3.5 w-3.5" />
+                              )}
+                              <span>اطلبه من العيادة الآن</span>
+                            </button>
+                          </div>
+                        </>
+                      )}
+                      {secretSectionError && (
+                        <div className="flex items-start gap-2 rounded-xl bg-[#FEF2F2] border border-[#DC2626]/25 px-3.5 py-2.5 text-xs font-bold leading-relaxed text-[#B91C1C]">
+                          <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
+                          <span>{secretSectionError}</span>
+                        </div>
+                      )}
+                      {revealedPair && revealedPair.phone === normalizedSearch && (
+                        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-[#FFFBEB] border border-[#F59E0B]/40 px-4 py-3">
+                          <div className="text-xs sm:text-sm font-bold text-[#92400E] tabular-nums">
+                            <span>الرقم: </span>
+                            <strong className="text-[#0F2942]">{revealedPair.phone}</strong>
+                            <span className="mx-2 text-[#D97706]">←</span>
+                            <span>الكود السري: </span>
+                            <strong className="text-base font-extrabold tracking-[0.2em] text-[#0D9488]">
+                              {revealedPair.code}
+                            </strong>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              try {
+                                await navigator.clipboard.writeText(revealedPair.code);
+                                setCopiedPair(true);
+                                setTimeout(() => setCopiedPair(false), 2000);
+                              } catch {}
+                            }}
+                            className="inline-flex items-center gap-1 rounded-lg bg-white border border-[#F59E0B]/40 px-2.5 py-1 text-[11px] font-bold text-[#92400E] cursor-pointer"
+                          >
+                            {copiedPair ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
+                            <span>{copiedPair ? 'تم النسخ' : 'نسخ'}</span>
+                          </button>
+                        </div>
+                      )}
+                      {codeError && codeStatus !== 'none' && (
+                        <p className="text-xs font-bold text-[#DC2626]">{codeError}</p>
+                      )}
                     </div>
                   ) : (
                     <div className="space-y-5">
+                      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-[#FFFBEB] border border-[#F59E0B]/35 px-4 py-2.5">
+                        <div className="text-xs font-bold text-[#92400E] tabular-nums">
+                          <span>كود المتابعة السري المقترن بالرقم </span>
+                          <strong className="text-[#0F2942]">{normalizedSearch}</strong>
+                          <span>: </span>
+                          <strong className="text-sm font-extrabold tracking-[0.2em] text-[#0D9488]">
+                            {revealedPair?.phone === normalizedSearch
+                              ? revealedPair.code
+                              : savedPatientCode || codeInput}
+                          </strong>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            const val =
+                              revealedPair?.phone === normalizedSearch
+                                ? revealedPair.code
+                                : savedPatientCode || codeInput;
+                            try {
+                              await navigator.clipboard.writeText(val);
+                              setCopiedPair(true);
+                              setTimeout(() => setCopiedPair(false), 2000);
+                            } catch {}
+                          }}
+                          className="inline-flex items-center gap-1 rounded-lg bg-white border border-[#F59E0B]/40 px-2.5 py-1 text-[11px] font-bold text-[#92400E] cursor-pointer"
+                        >
+                          {copiedPair ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
+                          <span>{copiedPair ? 'تم النسخ' : 'نسخ الكود'}</span>
+                        </button>
+                      </div>
                       {codeExpiresAt && (
                         <p className="text-[11px] font-bold text-[#0F766E]">
                           الكود السري مفعّل · صالح حتى:{' '}

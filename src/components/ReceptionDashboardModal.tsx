@@ -188,8 +188,12 @@ export function ReceptionDashboardModal({
   // Reports period switcher
   const [reportPeriod, setReportPeriod] = useState<ReportPeriod>('daily');
 
-  // Secret Feedback Replies
+  // Secret Feedback Replies (Inbox selector)
   const [replyDrafts, setReplyDrafts] = useState<Record<string, string>>({});
+  const [fbFilter, setFbFilter] = useState<'all' | 'unreplied' | 'replied' | 'worsened'>('all');
+  const [fbSearch, setFbSearch] = useState('');
+  const [selectedFeedbackId, setSelectedFeedbackId] = useState<string | null>(null);
+  const [replyBusyId, setReplyBusyId] = useState<string | null>(null);
   const [actionToast, setActionToast] = useState<string | null>(null);
 
   // Receipt preview overlay
@@ -1316,14 +1320,14 @@ export function ReceptionDashboardModal({
                             <button
                               type="button"
                               onClick={() => onTogglePatientCode(pc.phone, !pc.blocked, sessionPin)}
-                              className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 font-bold cursor-pointer ${
+                              className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 font-bold cursor-pointer ${
                                 pc.blocked
                                   ? 'bg-[#16A34A] text-white'
                                   : 'bg-[#FEE2E2] text-[#B91C1C]'
                               }`}
                             >
                               <ShieldAlert className="h-3 w-3" />
-                              <span>{pc.blocked ? 'تفعيل' : 'إيقاف'}</span>
+                              <span>{pc.blocked ? 'تفعيل الكود' : 'أوقف الكود'}</span>
                             </button>
                           </div>
                         </div>
@@ -1332,131 +1336,327 @@ export function ReceptionDashboardModal({
                   )}
                 </div>
 
-                {/* Incoming Follow-ups & Reviews */}
-                <div className="space-y-3">
-                  <h3 className="font-display text-base font-extrabold text-[#0F2942]">
-                    متابعات المرضى السرية وآرائهم ({feedbacks.length})
-                  </h3>
-                  {feedbacks.length === 0 ? (
-                    <p className="py-8 text-center text-sm text-[#4A6580]">
-                      لم يرسل أولياء الأمور متابعات أو تقييمات سرية بعد.
-                    </p>
-                  ) : (
-                    feedbacks.map((fb) => (
-                      <div
-                        key={fb.id}
-                        className="rounded-2xl border border-[#0F2942]/10 bg-[#FBFDFF] p-4 sm:p-5 space-y-3"
-                      >
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <div>
-                            <p className="font-bold text-sm text-[#0F2942]">
-                              {fb.childName} (ولي الأمر: {fb.parentName} · {fb.phone})
-                            </p>
-                            <p className="text-[11px] text-[#4A6580]">{fb.serviceTitle}</p>
-                          </div>
-                          <div className="flex flex-wrap items-center gap-2">
-                            {fb.improvementStatus && (
-                              <span
-                                className={`rounded-full px-3 py-1 text-xs font-bold ${
-                                  fb.improvementStatus === 'improved'
-                                    ? 'bg-[#DCFCE7] text-[#15803D]'
-                                    : fb.improvementStatus === 'worsened'
-                                    ? 'bg-[#FEE2E2] text-[#B91C1C]'
-                                    : 'bg-[#FEF3C7] text-[#B45309]'
-                                }`}
-                              >
-                                {IMPROVEMENT_STATUS_LABEL[fb.improvementStatus]}
-                              </span>
-                            )}
-                            {fb.reviewComment && (
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  onToggleHonorReview(fb.id, !fb.showOnHonorBoard, sessionPin)
-                                }
-                                className={`inline-flex items-center gap-1 rounded-full px-3 py-1 text-xs font-bold cursor-pointer ${
-                                  fb.showOnHonorBoard
-                                    ? 'bg-[#F97316] text-white'
-                                    : 'bg-[#FFF1E8] text-[#EA580C] border border-[#F97316]/30'
-                                }`}
-                              >
-                                <Award className="h-3.5 w-3.5" />
-                                <span>
-                                  {fb.showOnHonorBoard
-                                    ? 'معروض في لوحة الشرف ✓'
-                                    : 'نشر في لوحة الشرف'}
-                                </span>
-                              </button>
-                            )}
-                          </div>
+                {/* Incoming Follow-ups & Reviews — Selectable Inbox */}
+                {(() => {
+                  const q = fbSearch.trim().toLowerCase();
+                  const filteredFeedbacks = feedbacks.filter((fb) => {
+                    const hasReply = Boolean(fb.doctorReply && fb.doctorReply.trim());
+                    if (fbFilter === 'unreplied' && hasReply) return false;
+                    if (fbFilter === 'replied' && !hasReply) return false;
+                    if (fbFilter === 'worsened' && fb.improvementStatus !== 'worsened') return false;
+                    if (q) {
+                      const hay = `${fb.childName} ${fb.parentName} ${fb.phone} ${fb.followupNote || ''} ${fb.reviewComment || ''}`.toLowerCase();
+                      if (!hay.includes(q)) return false;
+                    }
+                    return true;
+                  });
+                  const unrepliedCount = feedbacks.filter((f) => !(f.doctorReply || '').trim()).length;
+                  const activeFb =
+                    filteredFeedbacks.find((f) => f.id === selectedFeedbackId) ||
+                    filteredFeedbacks[0] ||
+                    null;
+
+                  return (
+                    <div className="space-y-4">
+                      <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+                        <div>
+                          <h3 className="font-display text-base font-extrabold text-[#0F2942]">
+                            متابعات المرضى السرية وآرائهم ({feedbacks.length})
+                          </h3>
+                          <p className="text-[11px] text-[#4A6580]">
+                            اختر اسم المريض أو الرسالة من القائمة لعرض التفاصيل وإرسال رد مخصص لصاحب الرقم فقط.
+                          </p>
                         </div>
 
-                        {fb.followupNote && (
-                          <div className="rounded-xl bg-white border border-[#0F2942]/8 p-3 text-xs text-[#35516B]">
-                            <strong>متابعة الحالة: </strong>
-                            {fb.followupNote}
-                          </div>
-                        )}
-                        {fb.reviewComment && (
-                          <div className="rounded-xl bg-[#FFF9F2] border border-[#F59E0B]/20 p-3 text-xs text-[#35516B]">
-                            <strong>ما رأيك ({fb.rating || 5} نجوم): </strong>
-                            {fb.reviewComment}
-                          </div>
-                        )}
-
-                        <div className="flex flex-wrap gap-3 text-xs">
-                          {fb.photoUrl && (
-                            <a
-                              href={fb.photoUrl}
-                              target="_blank"
-                              rel="noreferrer"
-                              className="inline-flex items-center gap-1 font-bold text-[#0284C7] underline"
-                            >
-                              <ExternalLink className="h-3.5 w-3.5" />
-                              <span>عرض الصورة المرفقة على Drive</span>
-                            </a>
-                          )}
-                          {fb.audioUrl && (
-                            <a
-                              href={fb.audioUrl}
-                              target="_blank"
-                              rel="noreferrer"
-                              className="inline-flex items-center gap-1 font-bold text-[#EA580C] underline"
-                            >
-                              <ExternalLink className="h-3.5 w-3.5" />
-                              <span>سماع التسجيل الصوتي على Drive</span>
-                            </a>
-                          )}
-                        </div>
-
-                        {/* Doctor Private Reply Box */}
-                        <div className="flex flex-wrap gap-2 pt-2 border-t border-[#0F2942]/8">
+                        <div className="relative w-full md:w-64">
+                          <Search className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-[#64748B]" />
                           <input
                             type="text"
-                            value={replyDrafts[fb.id] ?? fb.doctorReply ?? ''}
-                            onChange={(e) =>
-                              setReplyDrafts((prev) => ({ ...prev, [fb.id]: e.target.value }))
-                            }
-                            placeholder="اكتب ردًا سريًا يظهر لصاحب التليفون فقط بالكود السري..."
-                            className="flex-1 min-w-[220px] rounded-xl border border-[#0F2942]/15 bg-white px-3 py-2 text-xs"
+                            value={fbSearch}
+                            onChange={(e) => setFbSearch(e.target.value)}
+                            placeholder="ابحث بالاسم أو الهاتف..."
+                            className="w-full rounded-xl border border-[#0F2942]/15 bg-white pr-9 pl-3 py-2 text-xs text-[#0F2942] focus:border-[#0D9488] focus:outline-none"
                           />
-                          <button
-                            type="button"
-                            onClick={async () => {
-                              const txt = (replyDrafts[fb.id] ?? fb.doctorReply ?? '').trim();
-                              if (!txt) return;
-                              await onReplyFeedback(fb.id, txt, sessionPin);
-                              notifyAction('تم حفظ رد الطبيب السري وإرساله لصفحة المريض.');
-                            }}
-                            className="rounded-xl bg-[#0D9488] px-4 py-2 text-xs font-bold text-white hover:bg-[#0F766E] cursor-pointer"
-                          >
-                            حفظ الرد السري
-                          </button>
                         </div>
                       </div>
-                    ))
-                  )}
-                </div>
+
+                      {/* Filter Tabs */}
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {(
+                          [
+                            { id: 'all', label: `الكل (${feedbacks.length})` },
+                            { id: 'unreplied', label: `بانتظار رد (${unrepliedCount})` },
+                            { id: 'replied', label: `تم الرد (${feedbacks.length - unrepliedCount})` },
+                            { id: 'worsened', label: 'حالات تستدعي انتباه' },
+                          ] as const
+                        ).map((opt) => (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() => setFbFilter(opt.id)}
+                            className={`rounded-xl px-3 py-1.5 text-xs font-bold transition-colors cursor-pointer ${
+                              fbFilter === opt.id
+                                ? 'bg-[#0D9488] text-white'
+                                : 'bg-[#F6FBFF] text-[#4A6580] hover:text-[#0F2942] border border-[#0F2942]/10'
+                            }`}
+                          >
+                            {opt.label}
+                          </button>
+                        ))}
+                      </div>
+
+                      {feedbacks.length === 0 ? (
+                        <p className="py-10 text-center text-sm text-[#4A6580] rounded-2xl border border-dashed border-[#0F2942]/15">
+                          لم يرسل أولياء الأمور متابعات أو تقييمات سرية بعد.
+                        </p>
+                      ) : filteredFeedbacks.length === 0 ? (
+                        <p className="py-8 text-center text-sm text-[#4A6580] rounded-2xl border border-dashed border-[#0F2942]/15">
+                          لا توجد رسائل مطابقة للبحث أو التصفية الحالية.
+                        </p>
+                      ) : (
+                        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+                          {/* Sender List (Master) */}
+                          <div className="lg:col-span-5 space-y-2 max-h-[460px] overflow-y-auto pl-1">
+                            {filteredFeedbacks.map((fb) => {
+                              const isSelected = activeFb?.id === fb.id;
+                              const hasReply = Boolean(fb.doctorReply && fb.doctorReply.trim());
+                              const snippet =
+                                fb.followupNote || fb.reviewComment || 'مرفق متابعة من ولي الأمر';
+                              return (
+                                <button
+                                  key={fb.id}
+                                  type="button"
+                                  onClick={() => setSelectedFeedbackId(fb.id)}
+                                  className={`w-full rounded-2xl border p-3.5 text-right transition-all cursor-pointer ${
+                                    isSelected
+                                      ? 'border-[#0D9488] bg-[#E6F7F5]/75 shadow-sm'
+                                      : 'border-[#0F2942]/10 bg-white hover:border-[#0D9488]/40 hover:bg-[#F6FBFF]/60'
+                                  }`}
+                                >
+                                  <div className="flex items-start justify-between gap-2">
+                                    <div className="min-w-0">
+                                      <p className="font-bold text-sm text-[#0F2942] truncate">
+                                        {fb.childName}
+                                      </p>
+                                      <p className="text-[11px] text-[#4A6580] truncate tabular-nums">
+                                        {fb.parentName} · {fb.phone}
+                                      </p>
+                                    </div>
+                                    <span
+                                      className={`shrink-0 text-[10px] font-bold px-2 py-0.5 rounded-full ${
+                                        hasReply
+                                          ? 'bg-[#DCFCE7] text-[#15803D]'
+                                          : 'bg-[#FFF1E8] text-[#EA580C]'
+                                      }`}
+                                    >
+                                      {hasReply ? 'تم الرد' : 'بانتظار رد'}
+                                    </span>
+                                  </div>
+                                  <p className="mt-1.5 text-xs text-[#35516B] line-clamp-2">
+                                    {snippet}
+                                  </p>
+                                </button>
+                              );
+                            })}
+                          </div>
+
+                          {/* Selected Message Detail & Reply Composer (Detail) */}
+                          {activeFb && (
+                            <div className="lg:col-span-7 rounded-2xl border border-[#0D9488]/25 bg-white p-4 sm:p-5 space-y-4 shadow-sm">
+                              <div className="flex flex-wrap items-start justify-between gap-2 pb-3 border-b border-[#0F2942]/8">
+                                <div>
+                                  <p className="font-display text-lg font-extrabold text-[#0F2942]">
+                                    {activeFb.childName}
+                                  </p>
+                                  <p className="text-xs text-[#4A6580] tabular-nums">
+                                    ولي الأمر: {activeFb.parentName} · {activeFb.phone} ·{' '}
+                                    {activeFb.serviceTitle}
+                                  </p>
+                                </div>
+                                <div className="flex flex-wrap items-center gap-2">
+                                  {activeFb.improvementStatus && (
+                                    <span
+                                      className={`rounded-full px-3 py-1 text-xs font-bold ${
+                                        activeFb.improvementStatus === 'improved'
+                                          ? 'bg-[#DCFCE7] text-[#15803D]'
+                                          : activeFb.improvementStatus === 'worsened'
+                                          ? 'bg-[#FEE2E2] text-[#B91C1C]'
+                                          : 'bg-[#FEF3C7] text-[#B45309]'
+                                      }`}
+                                    >
+                                      {IMPROVEMENT_STATUS_LABEL[activeFb.improvementStatus]}
+                                    </span>
+                                  )}
+                                  {activeFb.reviewComment && (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        onToggleHonorReview(
+                                          activeFb.id,
+                                          !activeFb.showOnHonorBoard,
+                                          sessionPin
+                                        )
+                                      }
+                                      className={`inline-flex items-center gap-1 rounded-full px-3 py-1 text-xs font-bold cursor-pointer ${
+                                        activeFb.showOnHonorBoard
+                                          ? 'bg-[#F97316] text-white'
+                                          : 'bg-[#FFF1E8] text-[#EA580C] border border-[#F97316]/30'
+                                      }`}
+                                    >
+                                      <Award className="h-3.5 w-3.5" />
+                                      <span>
+                                        {activeFb.showOnHonorBoard
+                                          ? 'معروض في لوحة الشرف'
+                                          : 'نشر في لوحة الشرف'}
+                                      </span>
+                                    </button>
+                                  )}
+                                  {(() => {
+                                    const pc = patientCodes.find((c) => c.phone === activeFb.phone);
+                                    const isBlocked = Boolean(pc?.blocked);
+                                    return (
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          onTogglePatientCode(
+                                            activeFb.phone,
+                                            !isBlocked,
+                                            sessionPin
+                                          )
+                                        }
+                                        className={`inline-flex items-center gap-1 rounded-full px-3 py-1 text-xs font-bold cursor-pointer ${
+                                          isBlocked
+                                            ? 'bg-[#16A34A] text-white'
+                                            : 'bg-[#FEE2E2] text-[#B91C1C] border border-[#DC2626]/20'
+                                        }`}
+                                      >
+                                        <ShieldAlert className="h-3.5 w-3.5" />
+                                        <span>{isBlocked ? 'تفعيل الكود' : 'أوقف الكود'}</span>
+                                      </button>
+                                    );
+                                  })()}
+                                </div>
+                              </div>
+
+                              {activeFb.followupNote && (
+                                <div className="rounded-xl bg-[#F6FBFF] border border-[#0F2942]/8 p-3.5 text-sm leading-relaxed text-[#0F2942]">
+                                  <p className="text-[11px] font-bold text-[#0D9488] mb-1">
+                                    رسالة متابعة الحالة
+                                  </p>
+                                  {activeFb.followupNote}
+                                </div>
+                              )}
+
+                              {activeFb.reviewComment && (
+                                <div className="rounded-xl bg-[#FFF9F2] border border-[#F59E0B]/20 p-3.5 text-sm leading-relaxed text-[#35516B]">
+                                  <p className="text-[11px] font-bold text-[#EA580C] mb-1">
+                                    رأي ولي الأمر ({activeFb.rating || 5} نجوم)
+                                  </p>
+                                  {activeFb.reviewComment}
+                                </div>
+                              )}
+
+                              {(activeFb.photoUrl || activeFb.audioUrl) && (
+                                <div className="flex flex-wrap gap-3 text-xs">
+                                  {activeFb.photoUrl && (
+                                    <a
+                                      href={activeFb.photoUrl}
+                                      target="_blank"
+                                      rel="noreferrer"
+                                      className="inline-flex items-center gap-1 font-bold text-[#0284C7] underline"
+                                    >
+                                      <ExternalLink className="h-3.5 w-3.5" />
+                                      <span>عرض الصورة المرفقة على Drive</span>
+                                    </a>
+                                  )}
+                                  {activeFb.audioUrl && (
+                                    <a
+                                      href={activeFb.audioUrl}
+                                      target="_blank"
+                                      rel="noreferrer"
+                                      className="inline-flex items-center gap-1 font-bold text-[#EA580C] underline"
+                                    >
+                                      <ExternalLink className="h-3.5 w-3.5" />
+                                      <span>سماع التسجيل الصوتي على Drive</span>
+                                    </a>
+                                  )}
+                                </div>
+                              )}
+
+                              {activeFb.doctorReply && (
+                                <div className="rounded-xl bg-[#ECFDF5] border border-[#059669]/20 p-3 text-xs text-[#065F46]">
+                                  <strong>ردك المحفوظ حاليًا: </strong>
+                                  {activeFb.doctorReply}
+                                </div>
+                              )}
+
+                              {/* Reply Composer */}
+                              <div className="space-y-2.5 pt-2 border-t border-[#0F2942]/8">
+                                <label className="block text-xs font-bold text-[#0F2942]">
+                                  الرد الخاص على {activeFb.parentName} (طفل: {activeFb.childName})
+                                </label>
+                                <textarea
+                                  rows={3}
+                                  value={replyDrafts[activeFb.id] ?? activeFb.doctorReply ?? ''}
+                                  onChange={(e) =>
+                                    setReplyDrafts((prev) => ({
+                                      ...prev,
+                                      [activeFb.id]: e.target.value,
+                                    }))
+                                  }
+                                  placeholder="اكتب ردًا سريًا يظهر لصاحب هذا التليفون فقط بالكود السري..."
+                                  className="w-full rounded-xl border border-[#0F2942]/15 bg-[#FBFDFF] px-3.5 py-2.5 text-sm text-[#0F2942] focus:border-[#0D9488] focus:bg-white focus:outline-none"
+                                />
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                  <a
+                                    href={buildWhatsappUrl(
+                                      activeFb.phone,
+                                      `مرحبًا ${activeFb.parentName}، بخصوص متابعة الطفل ${activeFb.childName} في عيادة د. رضوان:\n${(replyDrafts[activeFb.id] ?? activeFb.doctorReply ?? '').trim()}`
+                                    )}
+                                    target="_blank"
+                                    rel="noreferrer"
+                                    className="inline-flex items-center gap-1.5 rounded-xl bg-[#EAF8EE] px-4 py-2 text-xs font-bold text-[#15803D] hover:bg-[#DCFCE7] transition-colors"
+                                  >
+                                    <MessageCircle className="h-3.5 w-3.5" />
+                                    <span>إرسال الرد عبر واتساب</span>
+                                  </a>
+
+                                  <button
+                                    type="button"
+                                    disabled={replyBusyId === activeFb.id}
+                                    onClick={async () => {
+                                      const txt = (
+                                        replyDrafts[activeFb.id] ??
+                                        activeFb.doctorReply ??
+                                        ''
+                                      ).trim();
+                                      if (!txt) return;
+                                      setReplyBusyId(activeFb.id);
+                                      try {
+                                        await onReplyFeedback(activeFb.id, txt, sessionPin);
+                                        notifyAction(
+                                          `تم حفظ الرد السري لـ ${activeFb.parentName} (${activeFb.childName}) بنجاح.`
+                                        );
+                                      } finally {
+                                        setReplyBusyId(null);
+                                      }
+                                    }}
+                                    className="inline-flex items-center gap-1.5 rounded-xl bg-[#0D9488] px-5 py-2 text-xs font-bold text-white hover:bg-[#0F766E] disabled:opacity-60 cursor-pointer"
+                                  >
+                                    {replyBusyId === activeFb.id && (
+                                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                    )}
+                                    <span>حفظ الرد السري لهذا المريض</span>
+                                  </button>
+                                </div>
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
               </div>
             )}
 

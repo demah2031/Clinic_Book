@@ -13,6 +13,7 @@ import { PWAInstallButton } from './PWAInstallButton';
 interface HeroSectionProps {
   onOpenBooking: () => void;
   onJumpToLookup: () => void;
+  onJumpToQueue?: () => void;
   onTriggerDemoCall: () => void;
   totalActiveToday: number;
 }
@@ -20,6 +21,7 @@ interface HeroSectionProps {
 export function HeroSection({
   onOpenBooking,
   onJumpToLookup,
+  onJumpToQueue,
   onTriggerDemoCall,
   totalActiveToday,
 }: HeroSectionProps) {
@@ -197,7 +199,13 @@ export function HeroSection({
 
             {/* Floating Interactive Sticker 2: Live Queue Counter */}
             <a
-              href="#priority"
+              href="#/queue"
+              onClick={(e) => {
+                if (onJumpToQueue) {
+                  e.preventDefault();
+                  onJumpToQueue();
+                }
+              }}
               style={{
                 transform: `translate3d(${parallax.x * -0.75}px, ${parallax.y * 0.65}px, 0)`,
               }}

@@ -227,8 +227,8 @@ export function BookingModal({
       return;
     }
     const cleanPhone = normalizeEgyptianPhone(phone);
-    if (cleanPhone.length < 10) {
-      setError('يرجى إدخال رقم هاتف صحيح (مثال: 01012345678).');
+    if (cleanPhone.length !== 11) {
+      setError('يرجى إدخال رقم هاتف مكون من 11 رقمًا بالضبط (مثال: 01012345678).');
       return;
     }
 
@@ -524,12 +524,23 @@ export function BookingModal({
                 </label>
                 <input
                   type="tel"
+                  inputMode="numeric"
                   dir="ltr"
+                  maxLength={14}
                   value={phone}
-                  onChange={(e) => setPhone(e.target.value)}
+                  onChange={(e) => {
+                    const digits = e.target.value.replace(/\D/g, '');
+                    const normalized = digits.startsWith('20') && digits.length >= 12 ? `0${digits.slice(2)}` : digits;
+                    setPhone(normalized.slice(0, 11));
+                  }}
                   placeholder="01012345678"
                   className="w-full rounded-xl border border-[#0F2942]/15 bg-[#F6FBFF] px-4 py-3 text-right text-sm font-bold tabular-nums text-[#0F2942] focus:border-[#0D9488] focus:bg-white focus:outline-none focus:ring-3 focus:ring-[#0D9488]/12"
                 />
+                {phone.length > 0 && phone.length < 11 && (
+                  <p className="mt-1 text-[11px] font-bold text-[#B45309] tabular-nums">
+                    متبقي {11 - phone.length} أرقام (يجب أن يكون الرقم 11 خانة)
+                  </p>
+                )}
               </div>
             </div>
 
@@ -1014,7 +1025,7 @@ export function BookingModal({
                   </div>
                   <div>
                     <p className="text-xs font-bold text-[#92400E]">
-                      حفاظًا على سرية وخصوصية بياناتك — كود المتابعة الشخصي الخاص بيك أنت بس:
+                      كود المتابعة السري الذي أنشأه التطبيق لك تلقائيًا (خاص بك فقط):
                     </p>
                     <p className="mt-1 text-lg font-extrabold tracking-[0.25em] text-[#0F2942] tabular-nums">
                       {confirmedResult.patientCode}
@@ -1042,7 +1053,10 @@ export function BookingModal({
             )}
 
             {(() => {
-              const waText = buildWhatsappMessage(confirmedEntry, settings.showPrices);
+              const baseWaText = buildWhatsappMessage(confirmedEntry, settings.showPrices);
+              const waText = confirmedResult?.patientCode
+                ? `${baseWaText}\nكود المتابعة السري الخاص بك (لا تشاركه مع أحد): ${confirmedResult.patientCode}`
+                : baseWaText;
               const waUrl = buildWhatsappUrl(confirmedEntry.phone, waText);
               return (
                 <div className="space-y-3">

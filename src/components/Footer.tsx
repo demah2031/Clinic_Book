@@ -1,14 +1,27 @@
 import { Clock, Lock, MapPin, MessageCircle, Phone } from 'lucide-react';
 import { CLINIC_INFO } from '../data/clinicData';
+import type { AppRoute } from '../routes';
 import { WaveDividerTop } from './PlayfulShapes';
 
 interface FooterProps {
+  onNavigate: (route: AppRoute) => void;
   onOpenDashboard: () => void;
 }
 
-export function Footer({ onOpenDashboard }: FooterProps) {
+const FOOTER_LINKS: Array<{ route: AppRoute; label: string }> = [
+  { route: 'queue', label: 'دور الكشف' },
+  { route: 'booking', label: 'حجزي' },
+  { route: 'reviews', label: 'لوحة الشرف وآراء الأهالي' },
+  { route: 'growth', label: 'حاسبة النمو' },
+  { route: 'guide', label: 'الدليل والتطعيمات' },
+  { route: 'clinic', label: 'المواعيد والصور' },
+  { route: 'game', label: 'لعبة الأطفال' },
+  { route: 'sitemap', label: 'خريطة الموقع' },
+];
+
+export function Footer({ onNavigate, onOpenDashboard }: FooterProps) {
   return (
-    <footer className="relative bg-[#F6FBFF] pt-4">
+    <footer className="relative bg-[#F6FBFF] pt-4 pb-14 md:pb-0">
       <WaveDividerTop fill="#0F2942" />
       <div className="bg-[#0F2942] text-white">
         <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 py-12 sm:py-14">
@@ -20,29 +33,21 @@ export function Footer({ onOpenDashboard }: FooterProps) {
               <p className="mt-2 text-sm text-white/75 leading-relaxed max-w-xs">
                 {CLINIC_INFO.doctorFullName} · {CLINIC_INFO.specialty}
               </p>
-              <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-2">
-                <a
-                  href="#health-board"
-                  className="text-xs font-bold text-[#FDBA74] hover:text-white transition-colors"
-                >
-                  لوحة الأمراض والتطعيمات
-                </a>
-                <a
-                  href="#growth-calculator"
-                  className="text-xs font-bold text-[#FDBA74] hover:text-white transition-colors"
-                >
-                  حاسبة النمو
-                </a>
-                <a
-                  href="#parent-reviews"
-                  className="text-xs font-bold text-[#FDBA74] hover:text-white transition-colors"
-                >
-                  آراء الأهالي
-                </a>
+              <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-2.5">
+                {FOOTER_LINKS.map((link) => (
+                  <button
+                    key={link.route}
+                    type="button"
+                    onClick={() => onNavigate(link.route)}
+                    className="text-xs font-bold text-[#FDBA74] hover:text-white transition-colors cursor-pointer whitespace-nowrap"
+                  >
+                    {link.label}
+                  </button>
+                ))}
                 <button
                   type="button"
                   onClick={onOpenDashboard}
-                  className="inline-flex items-center gap-1.5 text-xs font-bold text-[#99F6E4] hover:text-white transition-colors cursor-pointer"
+                  className="inline-flex items-center gap-1.5 text-xs font-bold text-[#99F6E4] hover:text-white transition-colors cursor-pointer whitespace-nowrap"
                 >
                   <Lock className="h-3.5 w-3.5" />
                   <span>دخول الاستقبال والطبيب</span>

@@ -564,11 +564,29 @@ function sortQueueRows_(rows) {
 
 function computePriorityQueue(rows, isPublic) {
   const active = sortQueueRows_(rows);
+  const aheadByDate = {};
   return active.map(function (b, idx) {
+    const ahead = aheadByDate[b.date] || 0;
+    aheadByDate[b.date] = ahead + 1;
+    const isInRoom = b.status === 'in_room';
     const clean = isPublic ? stripPublic(b) : stripInternal(b);
+    const enterTime = b.appointmentTime || '16:00';
     clean.queueNumber = idx + 1;
-    clean.reminderCallTime = shiftTime(b.appointmentTime, -60);
-    clean.arriveByTime = shiftTime(b.appointmentTime, -5);
+    clean.estimatedEnterTime = enterTime;
+    clean.patientsAhead = isInRoom ? 0 : ahead;
+    clean.estimatedWaitMinutes = isInRoom ? 0 : ahead * 20;
+    clean.isAlmostTurn = !isInRoom && ahead <= 2;
+    clean.turnAlertLabel = isInRoom
+      ? 'داخل الكشف الآن'
+      : ahead === 0
+      ? 'أنت التالي مباشرة — استعد للدخول!'
+      : ahead === 1
+      ? 'أمامك حالة واحدة — على وشك الدخول!'
+      : ahead === 2
+      ? 'أمامك حالتان — على وشك الدخول!'
+      : 'أمامك ' + ahead + ' حالات';
+    clean.reminderCallTime = shiftTime(enterTime, -60);
+    clean.arriveByTime = shiftTime(enterTime, -5);
     return clean;
   });
 }
@@ -698,7 +716,7 @@ function listPatientCodes_() {
     .filter(Boolean);
 }
 
-function getOrIssuePatientCode_(phone, settings) {
+function getOrIssuePatientCode_(phone, settings, preferredCode) {
   const cleanPhone = normalizePhone(phone);
   const expiryDays = Math.max(1, Math.min(365, Number(settings && settings.codeExpiryDays) || 30));
   const now = Date.now();
@@ -723,7 +741,10 @@ function getOrIssuePatientCode_(phone, settings) {
     };
   }
 
-  const code = String(Math.floor(1000 + Math.random() * 9000));
+  const candidate = String(preferredCode || '').trim();
+  const code = /^\d{4}$/.test(candidate)
+    ? candidate
+    : String(Math.floor(1000 + Math.random() * 9000));
   const nextRow = sheet.getLastRow() + 1;
   sheet.getRange(nextRow, 1, 1, 2).setNumberFormat('@');
   sheet.getRange(nextRow, 1, 1, 5).setValues([["'" + cleanPhone, code, String(now), String(nextExpiry), 'نشط']]);
@@ -896,8 +917,8 @@ function doGet(e) {
 
     if (action === 'lookup') {
       const targetPhone = normalizePhone((e && e.parameter && e.parameter.phone) || '');
-      if (targetPhone.length < 6) {
-        return jsonResponse({ ok: false, error: 'رقم الهاتف غير صالح' });
+      if (targetPhone.length !== 11) {
+        return jsonResponse({ ok: false, error: 'يرجى إدخال رقم هاتف مكون من 11 رقمًا.' });
       }
       const codeInput = String((e && e.parameter && e.parameter.code) || '').trim();
       const matches = rows
@@ -1022,8 +1043,8 @@ function doPost(e) {
 
     if (action === 'patient_portal') {
       const targetPhone = normalizePhone(body.phone || '');
-      if (targetPhone.length < 6) {
-        return jsonResponse({ ok: false, error: 'يرجى إدخال رقم هاتف صحيح.' });
+      if (targetPhone.length !== 11) {
+        return jsonResponse({ ok: false, error: 'يرجى إدخال رقم هاتف مكون من 11 رقمًا.' });
       }
       const rows = readAllRows();
       const matches = rows
@@ -1064,12 +1085,52 @@ function doPost(e) {
       });
     }
 
+    if (action === 'issue_patient_code') {
+      const targetPhone = normalizePhone(body.phone || '');
+      if (targetPhone.length !== 11) {
+        return jsonResponse({ ok: false, error: 'يرجى إدخال رقم هاتف مكون من 11 رقمًا.' });
+      }
+      const rows = readAllRows();
+      const hasBooking = rows.some(function (r) {
+        return r.phone === targetPhone;
+      });
+      if (!hasBooking) {
+        return jsonResponse({ ok: false, error: 'لا يوجد حجز مسجل بهذا الرقم لإصدار كود له.' });
+      }
+      const existing = listPatientCodes_().find(function (c) {
+        return c.phone === targetPhone;
+      });
+      if (existing) {
+        if (existing.blocked) {
+          return jsonResponse({
+            ok: false,
+            error: 'تم إيقاف الكود السري لهذا الرقم من قِبل العيادة.',
+          });
+        }
+        return jsonResponse({
+          ok: true,
+          patientCode: existing.code,
+          codeStatus: 'active',
+          codeValid: true,
+          codeExpiresAt: existing.expiresAt,
+        });
+      }
+      const codeObj = getOrIssuePatientCode_(targetPhone, settings, body.patientCode);
+      return jsonResponse({
+        ok: true,
+        patientCode: codeObj.code,
+        codeStatus: 'active',
+        codeValid: true,
+        codeExpiresAt: codeObj.expiresAt,
+      });
+    }
+
     if (action === 'create') {
       const phone = normalizePhone(body.phone);
       const childName = sanitizeCell(body.childName);
       const parentName = sanitizeCell(body.parentName);
-      if (!childName || !parentName || phone.length < 10) {
-        return jsonResponse({ ok: false, error: 'بيانات الحجز غير مكتملة أو رقم الهاتف غير صحيح' });
+      if (!childName || !parentName || phone.length !== 11) {
+        return jsonResponse({ ok: false, error: 'بيانات الحجز غير مكتملة أو رقم الهاتف ليس 11 رقمًا' });
       }
 
       const visitType = body.visitType === 'followup' ? 'followup' : 'exam';
@@ -1198,7 +1259,7 @@ function doPost(e) {
         '{}',
       ]);
 
-      const codeObj = getOrIssuePatientCode_(phone, settings);
+      const codeObj = getOrIssuePatientCode_(phone, settings, body.patientCode);
       const queue = refreshQueueOrderColumn(sheet);
       const rows = readAllRows();
       const created = queue.find(function (q) {

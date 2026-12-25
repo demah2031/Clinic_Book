@@ -236,6 +236,21 @@
   background-size: 26px 26px;
 }
 
+@keyframes page-enter {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 14px, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.animate-page-enter {
+  animation: page-enter 0.32s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-float-slow,
   .animate-float-reverse,
@@ -243,6 +258,7 @@
   .animate-spin-slow,
   .animate-blob-breathe,
   .animate-soft-pop,
+  .animate-page-enter,
   .animate-heartbeat-draw,
   .animate-ring-shake,
   .animate-ripple-ring,
